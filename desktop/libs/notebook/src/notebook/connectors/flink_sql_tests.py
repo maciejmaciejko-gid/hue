@@ -16,10 +16,12 @@
 # limitations under the License.
 from unittest.mock import MagicMock, patch
 
+import pytest
 from django.test import TestCase
 
 from desktop.lib.django_test_util import make_logged_in_client
 from notebook.connectors.flink_sql import FlinkSqlApi
+from notebook.connectors.flink_sql_types import FlinkTypeParseError, parse_column
 from useradmin.models import User
 
 
@@ -221,6 +223,110 @@ class TestFlinkApi(TestCase):
       'function': {'name': 'test_function', 'signature': 'default_catalog.default_db.test_function(values <ANY>...)'}
     }
 
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_autocomplete_nested_types(self, client_mock):
+    # given: mock interactions
+    mock_client_instance = MagicMock()
+    client_mock.return_value = mock_client_instance
+    mock_client_instance.create_session.return_value = {'sessionHandle': self.TEST_SESSION_HANDLE}
+    mock_client_instance.info.return_value = {'version': '2.0.0'}
+    mock_client_instance.execute_statement.return_value = {'operationHandle': self.TEST_OPERATION_HANDLE}
+    mock_client_instance.fetch_results.return_value = {
+      'resultType': 'PAYLOAD',
+      'resultKind': 'SUCCESS_WITH_CONTENT',
+      'results': {
+        'columns': [],
+        'rowFormat': 'JSON',
+        'data': [
+          {'kind': 'INSERT', 'fields': ['id', 'BIGINT', False, None, None, None]},
+          {'kind': 'INSERT', 'fields': [
+            'customer', 'ROW<`name` STRING, `address` ROW<`city` STRING, `zip` STRING>> NOT NULL', False, None, None, None
+          ]},
+          {'kind': 'INSERT', 'fields': ['items', 'ARRAY<ROW<`sku` STRING, `qty` INT>>', True, None, None, None]},
+          {'kind': 'INSERT', 'fields': ['attributes', 'MAP<STRING, ROW<`v` INT>>', True, None, None, None]},
+        ]
+      },
+    }
+
+    # and: FlinkSqlApi instance with a session
+    flink_api = FlinkSqlApi(self.user, interpreter=self.interpreter)
+    flink_api.create_session(lang='flink', properties=None)
+
+    # when: table columns
+    table = flink_api.autocomplete(snippet='dummy', database='db', table='orders')
+
+    # then: complex types are returned as is
+    assert table['columns'] == ['id', 'customer', 'items', 'attributes']
+    assert table['extended_columns'][1]['type'] == 'ROW<`name` STRING, `address` ROW<`city` STRING, `zip` STRING>> NOT NULL'
+
+    # when/then: ROW column
+    assert flink_api.autocomplete(snippet='dummy', database='db', table='orders', column='customer') == {
+      'name': 'customer',
+      'comment': '',
+      'type': 'row',
+      'fields': [
+        {'name': 'name', 'type': 'string'},
+        {'name': 'address', 'type': 'row', 'fields': [{'name': 'city', 'type': 'string'}, {'name': 'zip', 'type': 'string'}]},
+      ]
+    }
+
+    # when/then: ROW in ROW
+    assert flink_api.autocomplete(snippet='dummy', database='db', table='orders', column='customer', nested='address') == {
+      'name': 'address', 'type': 'row', 'fields': [{'name': 'city', 'type': 'string'}, {'name': 'zip', 'type': 'string'}]
+    }
+    assert flink_api.autocomplete(snippet='dummy', database='db', table='orders', column='customer',
+                                  nested='address/city') == {'name': 'city', 'type': 'string'}
+
+    # when/then: ARRAY of ROW
+    assert flink_api.autocomplete(snippet='dummy', database='db', table='orders', column='items', nested='item') == {
+      'name': 'item', 'type': 'row', 'fields': [{'name': 'sku', 'type': 'string'}, {'name': 'qty', 'type': 'int'}]
+    }
+
+    # when/then: MAP of ROW
+    attributes = flink_api.autocomplete(snippet='dummy', database='db', table='orders', column='attributes')
+    assert attributes['type'] == 'map'
+    assert attributes['key'] == {'type': 'string'}
+    assert flink_api.autocomplete(snippet='dummy', database='db', table='orders', column='attributes',
+                                  nested='value/v') == {'name': 'v', 'type': 'int'}
+
+    # when/then: scalar column
+    assert flink_api.autocomplete(snippet='dummy', database='db', table='orders', column='id') == {
+      'name': 'id', 'comment': '', 'type': 'bigint'
+    }
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_sample_select_clause_of_nested_types(self, client_mock):
+    flink_api = FlinkSqlApi(self.user, interpreter=self.interpreter)
+
+    customer = parse_column('customer', 'ROW<`address` ROW<`city` STRING>>')
+    items = parse_column('items', 'ARRAY<ROW<`sku` STRING>>')
+    attributes = parse_column('attributes', 'MAP<STRING, ROW<`v` INT>>')
+    tags = parse_column('tags', 'MULTISET<STRING>')
+
+    assert flink_api._get_sample_select_clause() == '*'
+    assert flink_api._get_sample_select_clause('customer') == '`t`.`customer`'
+    assert flink_api._get_sample_select_clause('customer', 'address/city', customer) == \
+      '`t`.`customer`.`address`.`city`'
+    assert flink_api._get_sample_select_clause('items', 'item', items) == '`t`.`items`[1]'
+    assert flink_api._get_sample_select_clause('items', 'item/sku', items) == '`t`.`items`[1].`sku`'
+    assert flink_api._get_sample_select_clause('items', 'sku', items) == '`t`.`items`[1].`sku`'
+    assert flink_api._get_sample_select_clause('attributes', 'value/v', attributes) is None
+    assert flink_api._get_sample_select_clause('attributes', 'key', attributes) is None
+    assert flink_api._get_sample_select_clause('tags', 'item', tags) is None
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_sample_select_clause_of_row_fields_named_like_collection_parts(self, client_mock):
+    flink_api = FlinkSqlApi(self.user, interpreter=self.interpreter)
+
+    # ROW fields named 'key', 'value' or 'item' are fields, not MAP or ARRAY access, e.g. a Kafka key/value schema
+    kv = parse_column('kv', 'ROW<`key` STRING, `value` ROW<`item` INT>>')
+
+    assert flink_api._get_sample_select_clause('kv', 'key', kv) == '`t`.`kv`.`key`'
+    assert flink_api._get_sample_select_clause('kv', 'value/item', kv) == '`t`.`kv`.`value`.`item`'
+
+    with pytest.raises(FlinkTypeParseError):
+      flink_api._get_sample_select_clause('kv', 'missing', kv)
+
   def _list_function_payload(self, expected_functions, session_handle=None, operation_handle=None, token=0):
     session_handle = session_handle if session_handle else self.TEST_SESSION_HANDLE
     operation_handle = operation_handle if operation_handle else self.TEST_OPERATION_HANDLE
@@ -241,4 +347,3 @@ class TestFlinkApi(TestCase):
   def _assert_autocomplete_functions(self, autocomplete_result, expected_fun_names):
     actual_fun_names = set([f['name'] for f in autocomplete_result['functions']])
     assert set(expected_fun_names) == actual_fun_names
-

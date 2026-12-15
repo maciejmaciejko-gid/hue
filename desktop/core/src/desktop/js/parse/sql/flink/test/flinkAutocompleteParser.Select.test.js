@@ -6322,4 +6322,68 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
       });
     });
   });
+  describe('Nested types', () => {
+    it('should suggest fields for "SELECT col.a.| FROM tbl"', () => {
+      assertAutoComplete({
+        beforeCursor: 'SELECT col.a.',
+        afterCursor: ' FROM tbl',
+        expectedResult: {
+          lowerCase: false,
+          suggestKeywords: ['*'],
+          suggestColumns: {
+            source: 'select',
+            identifierChain: [{ name: 'col' }, { name: 'a' }],
+            tables: [{ identifierChain: [{ name: 'tbl' }] }]
+          }
+        }
+      });
+    });
+
+    it('should suggest fields for "SELECT arr[1].| FROM db.tbl"', () => {
+      assertAutoComplete({
+        beforeCursor: 'SELECT arr[1].',
+        afterCursor: ' FROM db.tbl',
+        expectedResult: {
+          lowerCase: false,
+          suggestKeywords: ['*'],
+          suggestColumns: {
+            source: 'select',
+            identifierChain: [{ name: 'arr', keySet: true }],
+            tables: [{ identifierChain: [{ name: 'db' }, { name: 'tbl' }] }]
+          }
+        }
+      });
+    });
+
+    it('should suggest fields for "SELECT m[\'k\'].a.| FROM db.tbl"', () => {
+      assertAutoComplete({
+        beforeCursor: "SELECT m['k'].a.",
+        afterCursor: ' FROM db.tbl',
+        expectedResult: {
+          lowerCase: false,
+          suggestKeywords: ['*'],
+          suggestColumns: {
+            source: 'select',
+            identifierChain: [{ name: 'm', keySet: true }, { name: 'a' }],
+            tables: [{ identifierChain: [{ name: 'db' }, { name: 'tbl' }] }]
+          }
+        }
+      });
+    });
+
+    it('should suggest fields for "SELECT * FROM db.tbl t WHERE t.arr[1][2].|"', () => {
+      assertAutoComplete({
+        beforeCursor: 'SELECT * FROM db.tbl t WHERE t.arr[1][2].',
+        afterCursor: '',
+        expectedResult: {
+          lowerCase: false,
+          suggestColumns: {
+            source: 'where',
+            identifierChain: [{ name: 'arr', keySet: true }],
+            tables: [{ identifierChain: [{ name: 'db' }, { name: 'tbl' }] }]
+          }
+        }
+      });
+    });
+  });
 });

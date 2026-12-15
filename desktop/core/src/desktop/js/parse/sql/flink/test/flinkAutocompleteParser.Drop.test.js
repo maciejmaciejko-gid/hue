@@ -39,7 +39,7 @@ describe('flinkAutocompleteParser.js DROP statements', () => {
     assertAutoComplete({
       beforeCursor: 'DROP ',
       afterCursor: '',
-      containsKeywords: ['DATABASE', 'ROLE', 'SCHEMA', 'TABLE', 'VIEW'],
+      containsKeywords: ['CATALOG', 'DATABASE', 'FUNCTION', 'MODEL', 'TABLE', 'TEMPORARY TABLE', 'VIEW'],
       expectedResult: {
         lowerCase: false
       }
@@ -50,18 +50,6 @@ describe('flinkAutocompleteParser.js DROP statements', () => {
     it('should suggest databases for "DROP DATABASE |"', () => {
       assertAutoComplete({
         beforeCursor: 'DROP DATABASE ',
-        afterCursor: '',
-        expectedResult: {
-          lowerCase: false,
-          suggestDatabases: {},
-          suggestKeywords: ['IF EXISTS']
-        }
-      });
-    });
-
-    it('should suggest databases for "DROP SCHEMA |"', () => {
-      assertAutoComplete({
-        beforeCursor: 'DROP SCHEMA ',
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
@@ -105,10 +93,10 @@ describe('flinkAutocompleteParser.js DROP statements', () => {
     });
   });
 
-  describe('DROP ROLE', () => {
-    it('should handle "DROP ROLE boo;|"', () => {
+  describe('DROP CATALOG', () => {
+    it('should handle "DROP CATALOG IF EXISTS boo;|"', () => {
       assertAutoComplete({
-        beforeCursor: 'DROP ROLE boo;',
+        beforeCursor: 'DROP CATALOG IF EXISTS boo;',
         afterCursor: '',
         noErrors: true,
         containsKeywords: ['SELECT'],
@@ -120,9 +108,9 @@ describe('flinkAutocompleteParser.js DROP statements', () => {
   });
 
   describe('DROP TABLE', () => {
-    it('should handle "DROP TABLE db.tbl PURGE;"', () => {
+    it('should handle "DROP TEMPORARY TABLE db.tbl;"', () => {
       assertAutoComplete({
-        beforeCursor: 'DROP TABLE db.tbl PURGE;',
+        beforeCursor: 'DROP TEMPORARY TABLE db.tbl;',
         afterCursor: '',
         containsKeywords: ['SELECT'],
         noErrors: true,

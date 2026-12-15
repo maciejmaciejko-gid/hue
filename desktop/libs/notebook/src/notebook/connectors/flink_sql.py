@@ -26,6 +26,7 @@ from desktop.lib.i18n import force_unicode
 from desktop.lib.rest.http_client import HttpClient, RestException
 from desktop.lib.rest.resource import Resource
 from notebook.connectors.base import Api, QueryError
+from notebook.connectors.flink_sql_types import extract_nested_type, FlinkTypeParseError, parse_column
 
 LOG = logging.getLogger()
 
@@ -317,6 +318,8 @@ class FlinkSqlApi(Api):
       }
         for col in columns
       ]
+    else:
+      response = self._get_column(database, table, column, nested)
 
     return response
 
@@ -326,7 +329,14 @@ class FlinkSqlApi(Api):
     if operation == 'hello':
       snippet['statement'] = "SELECT 'Hello World!'"
     else:
-      snippet['statement'] = "SELECT * FROM `%(database)s`.`%(table)s` LIMIT 25;" % {
+      column_tree = self._get_column(database, table, column) if column and nested else None
+      select_clause = self._get_sample_select_clause(column, nested, column_tree)
+      if select_clause is None:
+        # MAP keys and values can't be selected without knowing a key, MULTISET elements can't be accessed
+        return {'status': 0, 'result': {}, 'rows': [], 'full_headers': []}
+
+      snippet['statement'] = "SELECT %(select)s FROM `%(database)s`.`%(table)s` AS `t` LIMIT 25;" % {
+        'select': select_clause,
         'database': database,
         'table': table
       }
@@ -370,6 +380,40 @@ class FlinkSqlApi(Api):
         for column in resp['results']['columns'] if resp
       ]
     }
+
+  def _get_sample_select_clause(self, column=None, nested=None, column_tree=None):
+    # Nested fields are selected with the ROW field access (t.col.field) and the ARRAY element access (col[1]).
+    # The column's type tree tells which path tokens are ROW fields, a ROW field can be named 'item', 'key' or 'value'.
+    # Returns None when the nested path can't be selected, i.e. a MAP key or value or a MULTISET element.
+    if not column:
+      return '*'
+
+    select_clause = '`t`.`%s`' % column.replace('`', '``')
+    tokens = [token for token in (nested or '').strip('/').split('/') if token]
+    if not tokens:
+      return select_clause
+
+    if column_tree is None:
+      raise FlinkTypeParseError('The type of column %s is needed to select %s' % (column, nested))
+
+    node = column_tree
+    for token in tokens:
+      if node.get('type') == 'array':
+        select_clause += '[1]'
+        node = node['item']
+        if token == 'item':
+          continue
+      elif node.get('type') in ('map', 'multiset'):
+        return None
+      field = next((field for field in node.get('fields', []) if field['name'] == token), None)
+      if field is None:
+        field = next((field for field in node.get('fields', []) if field['name'].lower() == token.lower()), None)
+      if field is None:
+        raise FlinkTypeParseError('Invalid nested type path: %s' % nested)
+      select_clause += '.`%s`' % field['name'].replace('`', '``')
+      node = field
+
+    return select_clause
 
   def get_log(self, notebook, snippet, startFrom=0, size=None):
     guid = snippet['result']['handle']['guid'] if snippet.get('result') and snippet['result'].get('handle') and \
@@ -485,6 +529,19 @@ class FlinkSqlApi(Api):
     }
       for col in column_list
     ]
+
+  def _get_column(self, database, table, column, nested=None):
+    # Complex types (ROW, ARRAY, MAP, MULTISET) are returned as a tree, possibly nested, e.g.:
+    # {'name': 'address', 'type': 'row', 'fields': [{'name': 'city', 'type': 'string'}, ...]}
+    col = next((col for col in self._get_columns(database, table) if col['name'] == column), None)
+    if col is None:
+      raise Exception('Could not find column `%s`.`%s`.`%s`' % (database, table, column))
+
+    parse_tree = parse_column(col['name'], col['type'], col.get('comment'))
+    if nested:
+      parse_tree = extract_nested_type(parse_tree, nested)
+
+    return parse_tree
 
   def _show_functions(self, database):
     if self.list_all_functions:

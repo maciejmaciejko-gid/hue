@@ -22,6 +22,8 @@ export interface IdentifierChainEntry {
   name: string;
   cte?: string;
   subQuery?: string;
+  // Set when the identifier is followed by an element access, e.g. arr[1] or map['key']
+  keySet?: boolean;
 }
 
 export interface SubQuery {
@@ -40,6 +42,7 @@ export interface ParsedTable {
   alias?: string;
   identifierChain: IdentifierChainEntry[];
   subQuery?: SubQuery; // TODO: Define
+  windowTvf?: boolean; // Flink, the table is the input of a window table-valued function, e.g. TABLE(TUMBLE(...))
 }
 
 export interface ParsedLocation {

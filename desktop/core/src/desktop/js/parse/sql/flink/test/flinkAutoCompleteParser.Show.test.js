@@ -54,11 +54,26 @@ describe('flinkAutocompleteParser.js SHOW statements', () => {
         lowerCase: false,
         suggestKeywords: [
           'CATALOGS',
+          'COLUMNS',
+          'CREATE CATALOG',
+          'CREATE MATERIALIZED TABLE',
+          'CREATE MODEL',
+          'CREATE TABLE',
+          'CREATE VIEW',
           'CURRENT CATALOG',
           'CURRENT DATABASE',
           'DATABASES',
+          'FULL MODULES',
           'FUNCTIONS',
+          'JARS',
+          'JOBS',
+          'MATERIALIZED TABLES',
+          'MODELS',
+          'MODULES',
+          'PARTITIONS',
+          'PROCEDURES',
           'TABLES',
+          'USER FUNCTIONS',
           'VIEWS'
         ]
       }

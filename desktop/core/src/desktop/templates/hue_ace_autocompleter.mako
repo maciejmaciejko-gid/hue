@@ -360,7 +360,6 @@ from desktop.lib.django_util import nonce_attribute
   <script type="text/javascript" ${nonce_attribute(request)}>
     (function () {
 
-      var aceUtil = ace.require('ace/autocomplete/util');
       var HashHandler = ace.require('ace/keyboard/hash_handler').HashHandler;
 
       ko.bindingHandlers.matchedText = {
@@ -503,7 +502,7 @@ from desktop.lib.django_util import nonce_attribute
             changeTimeout = window.setTimeout(function () {
               var pos = self.editor().getCursorPosition();
               if (self.active() && self.autocompleter.onPartial) {
-                self.autocompleter.onPartial(aceUtil.retrievePrecedingIdentifier(self.editor().session.getLine(pos.row), pos.column));
+                self.autocompleter.onPartial(window.sqlUtils.retrievePrecedingIdentifier(self.editor().session.getLine(pos.row), pos.column));
               }
               self.suggestions.filter(self.editor().session.getTextRange({ start: self.base, end: pos }));
               if (self.suggestions.filtered().length === 0) {
@@ -587,7 +586,7 @@ from desktop.lib.django_util import nonce_attribute
           var session = self.editor().getSession();
           var pos = self.editor().getCursorPosition();
           var line = session.getLine(pos.row);
-          var prefix = aceUtil.retrievePrecedingIdentifier(line, pos.column);
+          var prefix = window.sqlUtils.retrievePrecedingIdentifier(line, pos.column);
           var newBase = session.doc.createAnchor(pos.row, pos.column - prefix.length);
           self.top(data.position.top + data.lineHeight + 3);
           self.left(data.position.left);

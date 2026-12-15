@@ -72,14 +72,14 @@ describe('AutocompleteResults.ts', () => {
       return CancellablePromise.reject();
     });
 
-  const createSubject = (): AutocompleteResults => {
+  const createSubject = (dialect = 'hive'): AutocompleteResults => {
     const mockEditor = {
       getTextBeforeCursor: () => 'foo',
       getTextAfterCursor: () => 'bar'
     };
 
     const mockExecutor = {
-      connector: () => ({ id: 'hive', dialect: 'hive' }),
+      connector: () => ({ id: dialect, dialect }),
       database: () => 'default',
       namespace: () => ({ id: 'defaultNamespace' }),
       compute: () => ({ id: 'defaultCompute' })
@@ -657,5 +657,110 @@ describe('AutocompleteResults.ts', () => {
     const values = suggestions.map(suggestion => suggestion.value);
     expect(values).toEqual(expect.arrayContaining(['active']));
     expect(values).not.toEqual(expect.arrayContaining(['id']));
+  });
+
+  describe('Flink window table-valued functions', () => {
+    const suggestWindowTvfColumns = async (
+      dialect: string,
+      types: string[],
+      windowTvf = true
+    ): Promise<string[]> => {
+      mockSourceMetadata({
+        bid: [
+          { type: 'timestamp', name: 'bidtime' },
+          { type: 'decimal(10,2)', name: 'price' }
+        ]
+      });
+      const subject = createSubject(dialect);
+      const suggestions: Suggestion[] = [];
+
+      await subject.update(
+        {
+          lowerCase: false,
+          suggestColumns: {
+            source: 'select',
+            types,
+            tables: [{ identifierChain: [{ name: 'bid' }], windowTvf }]
+          }
+        } as AutocompleteParseResult,
+        suggestions
+      );
+      return suggestions.map(suggestion => suggestion.value);
+    };
+
+    it('should suggest the window columns together with the table columns', async () => {
+      const values = await suggestWindowTvfColumns('flink', ['T']);
+
+      expect(values).toEqual(
+        expect.arrayContaining(['window_start', 'window_end', 'window_time', 'bidtime', 'price'])
+      );
+    });
+
+    it('should not suggest the window columns for regular tables', async () => {
+      const values = await suggestWindowTvfColumns('flink', ['T'], false);
+
+      expect(values).toEqual(expect.arrayContaining(['bidtime', 'price']));
+      expect(values).not.toEqual(expect.arrayContaining(['window_start']));
+    });
+
+    it('should not suggest the window columns for other dialects', async () => {
+      const values = await suggestWindowTvfColumns('hive', ['T']);
+
+      expect(values).not.toEqual(expect.arrayContaining(['window_start']));
+    });
+
+    it('should not suggest the window columns when a non-timestamp type is expected', async () => {
+      const values = await suggestWindowTvfColumns('flink', ['BOOLEAN']);
+
+      expect(values).not.toEqual(expect.arrayContaining(['window_start']));
+    });
+  });
+  describe('Flink array and map element fields', () => {
+    // The catalog entries are kept in memory between the tests, each test uses its own table
+    const suggestFields = async (
+      tableName: string,
+      identifierChain: { name: string; keySet?: boolean }[]
+    ) => {
+      mockSourceMetadata({ [tableName]: [{ type: 'array<row<city:string>>', name: 'arr' }] });
+      const tableAndColumnMeta = sourceMetaSpy.getMockImplementation();
+      sourceMetaSpy.mockImplementation(options => {
+        if (options.entry.path.length === 3) {
+          return CancellablePromise.resolve({
+            type: 'array',
+            name: 'arr',
+            item: { type: 'row', fields: [{ type: 'string', name: 'city' }] }
+          });
+        }
+        return tableAndColumnMeta!(options);
+      });
+      const subject = createSubject('flink');
+      const suggestions: Suggestion[] = [];
+
+      await subject.update(
+        {
+          lowerCase: false,
+          suggestColumns: {
+            source: 'select',
+            types: ['T'],
+            identifierChain,
+            tables: [{ identifierChain: [{ name: tableName }] }]
+          }
+        } as AutocompleteParseResult,
+        suggestions
+      );
+      return suggestions.map(suggestion => suggestion.value);
+    };
+
+    it('should suggest the item fields after an element access, i.e. "arr[1].|"', async () => {
+      const values = await suggestFields('t1', [{ name: 'arr', keySet: true }]);
+
+      expect(values).toEqual(expect.arrayContaining(['city']));
+    });
+
+    it('should not suggest the item fields without an element access, i.e. "arr.|"', async () => {
+      const values = await suggestFields('t2', [{ name: 'arr' }]);
+
+      expect(values).not.toEqual(expect.arrayContaining(['city']));
+    });
   });
 });

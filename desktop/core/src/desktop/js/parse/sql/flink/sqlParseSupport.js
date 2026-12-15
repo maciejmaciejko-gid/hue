@@ -195,19 +195,69 @@ const initSqlParser = function (parser) {
 
   parser.getTypeKeywords = function () {
     return [
+      'ARRAY<>',
       'BIGINT',
+      'BINARY',
       'BOOLEAN',
+      'BYTES',
       'CHAR',
+      'DATE',
       'DECIMAL',
       'DOUBLE',
       'FLOAT',
       'INT',
+      'MAP<>',
+      'MULTISET<>',
+      'ROW<>',
       'SMALLINT',
-      'TIMESTAMP',
       'STRING',
+      'TIME',
+      'TIMESTAMP',
+      'TIMESTAMP_LTZ',
       'TINYINT',
+      'VARBINARY',
       'VARCHAR'
     ];
+  };
+
+  parser.getShowLikeKeywords = function (ilikeSupported) {
+    return ilikeSupported ? ['ILIKE', 'LIKE', 'NOT ILIKE', 'NOT LIKE'] : ['LIKE', 'NOT LIKE'];
+  };
+
+  /**
+   * Returns the keywords that can follow a complete column definition of CREATE TABLE or ALTER TABLE ADD/MODIFY.
+   *
+   * @param {Object} column - the column definition body, i.e. { type, nullability, primaryKey, comment, metadata, ... }
+   * @param {boolean} [positionAllowed] - true if FIRST and AFTER can follow (ALTER TABLE)
+   */
+  parser.getDistributionKeywords = function () {
+    return ['BY', 'BY HASH', 'BY RANGE', 'INTO'];
+  };
+
+  parser.getColumnDefinitionKeywords = function (column, positionAllowed) {
+    const keywords = [];
+    if (column.metadata) {
+      if (!column.metadataFrom && !column.virtual && !column.comment) {
+        keywords.push('FROM');
+      }
+      if (!column.virtual && !column.comment) {
+        keywords.push('VIRTUAL');
+      }
+    } else if (!column.computed) {
+      if (!column.nullability && !column.primaryKey && !column.comment) {
+        keywords.push('NOT NULL');
+      }
+      if (!column.primaryKey && !column.comment) {
+        keywords.push('CONSTRAINT', 'METADATA', 'PRIMARY KEY NOT ENFORCED');
+      }
+    }
+    if (!column.comment) {
+      keywords.push('COMMENT');
+    }
+    if (positionAllowed) {
+      keywords.push('AFTER', 'FIRST');
+    }
+    return keywords;
   };
 
   parser.getColumnDataTypeKeywords = function () {
@@ -875,10 +925,60 @@ const initSqlParser = function (parser) {
     parser.yy.result.suggestColumns.linked = true;
   };
 
+  /**
+   * Marks the tables of the column suggestions that are the input of a window table-valued function, e.g.
+   * "FROM TABLE(TUMBLE(TABLE tbl, ...))", the window columns window_start, window_end and window_time are suggested
+   * for those tables in addition to the columns of the table.
+   *
+   * @param {Object} suggestColumns - the column suggestions linked to the latest table primaries
+   * @param {string} [reference] - the first identifier the columns were referenced with before linking, e.g. 'w' for
+   *                               "w.|", which can be the alias of a table primary
+   */
+  const markWindowTvfTables = function (suggestColumns, reference) {
+    const primaries = parser.yy.latestTablePrimaries;
+    if (!suggestColumns.tables || !primaries.some(primary => primary.windowTvf)) {
+      return;
+    }
+    const aliasedPrimary =
+      reference && primaries.find(primary => equalIgnoreCase(primary.alias, reference));
+    const chainEquals = (chainA, chainB) =>
+      !!chainA &&
+      !!chainB &&
+      chainA.length === chainB.length &&
+      chainA.every((entry, index) => identifierEquals(entry.name, chainB[index].name));
+
+    suggestColumns.tables.forEach(table => {
+      if (aliasedPrimary) {
+        table.windowTvf = !!aliasedPrimary.windowTvf || undefined;
+      } else {
+        const matching = primaries.filter(
+          primary =>
+            chainEquals(primary.identifierChain, table.identifierChain) &&
+            (!table.alias || equalIgnoreCase(table.alias, primary.alias))
+        );
+        // A table that is both the input of a window TVF and a regular table primary is ambiguous without alias
+        table.windowTvf = (matching.length && matching.every(primary => primary.windowTvf)) || undefined;
+      }
+      if (!table.windowTvf) {
+        delete table.windowTvf;
+      }
+    });
+  };
+
   const linkTablePrimaries = function () {
     if (!parser.yy.cursorFound || typeof parser.yy.latestTablePrimaries === 'undefined') {
       return;
     }
+
+    const suggestColumnsToLink =
+      parser.yy.result.suggestColumns && !parser.yy.result.suggestColumns.linked
+        ? parser.yy.result.suggestColumns
+        : undefined;
+    const columnsReference =
+      suggestColumnsToLink &&
+      suggestColumnsToLink.identifierChain &&
+      suggestColumnsToLink.identifierChain.length &&
+      suggestColumnsToLink.identifierChain[0].name;
 
     SIMPLE_TABLE_REF_SUGGESTIONS.forEach(suggestionType => {
       if (
@@ -963,6 +1063,10 @@ const initSqlParser = function (parser) {
     ) {
       parser.expandIdentifierChain({ wrapper: parser.yy.result.suggestKeyValues });
     }
+
+    if (suggestColumnsToLink) {
+      markWindowTvfTables(suggestColumnsToLink, columnsReference);
+    }
   };
 
   parser.addTablePrimary = function (ref) {
@@ -1005,11 +1109,11 @@ const initSqlParser = function (parser) {
     let keywords = [
       'ALTER',
       'CREATE',
+      'DESC',
       'DESCRIBE',
       'DROP',
-      'GRANT',
+      'EXECUTE',
       'INSERT',
-      'REVOKE',
       'SELECT',
       'SET',
       'SHOW',

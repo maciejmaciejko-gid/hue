@@ -44,6 +44,10 @@ import sqlReferenceRepository from './reference/sqlReferenceRepository';
 
 const normalizedColors = HueColors.getNormalizedColors();
 
+const FLINK_DIALECT = 'flink';
+// Columns that the Flink window table-valued functions (TUMBLE, HOP, CUMULATE, SESSION) add to their input table
+const FLINK_WINDOW_COLUMNS = ['window_start', 'window_end', 'window_time'];
+
 const COLORS = {
   POPULAR: normalizedColors['blue'][7],
   KEYWORD: normalizedColors['blue'][4],
@@ -1071,7 +1075,8 @@ class AutocompleteResults {
               this.snippet.connector(),
               columnName,
               undefined,
-              this.parseResult.suggestColumns?.appendBacktick
+              this.parseResult.suggestColumns?.appendBacktick,
+              true
             ),
             filterValue: columnName,
             meta: type,
@@ -1108,7 +1113,8 @@ class AutocompleteResults {
                 connector,
                 column.alias,
                 undefined,
-                this.parseResult.suggestColumns?.appendBacktick
+                this.parseResult.suggestColumns?.appendBacktick,
+                true
               ),
               filterValue: column.alias,
               meta: type,
@@ -1123,7 +1129,8 @@ class AutocompleteResults {
                 connector,
                 column.identifierChain[column.identifierChain.length - 1].name,
                 undefined,
-                this.parseResult.suggestColumns?.appendBacktick
+                this.parseResult.suggestColumns?.appendBacktick,
+                true
               ),
               filterValue: column.identifierChain[column.identifierChain.length - 1].name,
               meta: type,
@@ -1146,6 +1153,30 @@ class AutocompleteResults {
     }
   }
 
+  /**
+   * Adds the columns that a Flink window table-valued function adds to its input table, e.g.
+   * "SELECT window_start FROM TABLE(TUMBLE(TABLE tbl, DESCRIPTOR(ts), INTERVAL '1' HOUR))"
+   */
+  addWindowTvfColumns(table, types, columnSuggestions, context) {
+    FLINK_WINDOW_COLUMNS.forEach(name => {
+      if (
+        types[0].toUpperCase() === 'T' ||
+        matchesType(this.dialect(), types, ['TIMESTAMP']) ||
+        matchesType(this.dialect(), ['TIMESTAMP'], types)
+      ) {
+        columnSuggestions.push({
+          value: name,
+          filterValue: name,
+          meta: 'timestamp',
+          table: context.suggestionTable || table,
+          category: CATEGORIES.COLUMN,
+          popular: ko.observable(false),
+          details: { name: name }
+        });
+      }
+    });
+  }
+
   async addColumns(table, types, columnSuggestions, context = {}) {
     const visibleCtes = context.visibleCtes || this.parseResult.commonTableExpressions || [];
     const cte = findCteForTable(table, visibleCtes);
@@ -1163,7 +1194,10 @@ class AutocompleteResults {
     ) {
       await this.addSubQueryColumns(table, columnSuggestions);
     } else if (typeof table.identifierChain !== 'undefined') {
-      const addColumnsFromEntry = async dataCatalogEntry => {
+      if (this.dialect() === FLINK_DIALECT && table.windowTvf) {
+        this.addWindowTvfColumns(table, types, columnSuggestions, context);
+      }
+      const addColumnsFromEntry = async (dataCatalogEntry, elementAccessed) => {
         const sourceMeta = await new Promise((resolve, reject) => {
           this.onCancelFunctions.push(reject);
           const sourceMetaPromise = dataCatalogEntry.getSourceMeta({
@@ -1184,12 +1218,20 @@ class AutocompleteResults {
           childrenPromise.then(resolve).catch(reject);
         });
 
-        for (const childEntry of childEntries) {
+        // Flink accesses array items and map values with arr[1] and map['key'], the 'item', 'key' and 'value'
+        // children aren't columns. The fields of an array item or a map value are added below (complexExtras).
+        // Multiset elements can't be accessed at all.
+        const skipChildren =
+          this.dialect() === FLINK_DIALECT &&
+          (dataCatalogEntry.isArray() || dataCatalogEntry.isMap() || dataCatalogEntry.isMultiset());
+
+        for (const childEntry of skipChildren ? [] : childEntries) {
           let name = await sqlUtils.backTickIfNeeded(
             this.snippet.connector(),
             childEntry.name,
             undefined,
-            this.parseResult.suggestColumns?.appendBacktick
+            this.parseResult.suggestColumns?.appendBacktick,
+            true
           );
           if (this.dialect() === DIALECT.hive && (childEntry.isArray() || childEntry.isMap())) {
             name += '[]';
@@ -1230,17 +1272,31 @@ class AutocompleteResults {
         const complexExtras =
           (sourceMeta.value && sourceMeta.value.fields) ||
           (sourceMeta.item && sourceMeta.item.fields);
+        // In Flink the fields of an array item or a map value are only accessible after an element access, i.e.
+        // "arr[1].|" and "m['key'].|", "arr.field" is invalid.
+        const extrasAccessible =
+          this.dialect() !== FLINK_DIALECT || (elementAccessed && !dataCatalogEntry.isMultiset());
         if (
-          (this.dialect() === DIALECT.impala || this.dialect() === DIALECT.hive) &&
-          complexExtras
+          (this.dialect() === DIALECT.impala ||
+            this.dialect() === DIALECT.hive ||
+            this.dialect() === FLINK_DIALECT) &&
+          complexExtras &&
+          extrasAccessible
         ) {
-          complexExtras.forEach(field => {
+          for (const field of complexExtras) {
             const fieldType =
               field.type.indexOf('<') !== -1
                 ? field.type.substring(0, field.type.indexOf('<'))
                 : field.type;
             columnSuggestions.push({
-              value: field.name,
+              value: await sqlUtils.backTickIfNeeded(
+                this.snippet.connector(),
+                field.name,
+                undefined,
+                this.parseResult.suggestColumns?.appendBacktick,
+                true
+              ),
+              filterValue: field.name,
               meta: fieldType,
               table: context.suggestionTable || table,
               category: CATEGORIES.COLUMN,
@@ -1253,18 +1309,22 @@ class AutocompleteResults {
               hasCatalogEntry: false,
               details: field
             });
-          });
+          }
         }
       };
 
+      // The identifier chain of suggestColumns is relative to the table, i.e. for "SELECT col.| FROM db.tbl" it's
+      // [col] and the table chain is [db, tbl].
       const suggestcolumns = this.parseResult.suggestColumns;
-      const identifierChain = context.suggestionTable
-        ? table.identifierChain
-        : (suggestcolumns && suggestcolumns.identifierChain) || table.identifierChain;
+      const identifierChain =
+        !context.suggestionTable && suggestcolumns && suggestcolumns.identifierChain
+          ? table.identifierChain.concat(suggestcolumns.identifierChain)
+          : table.identifierChain;
       try {
         const entry = await this.fetchFieldForIdentifierChain(identifierChain);
         if (entry) {
-          await addColumnsFromEntry(entry);
+          const lastEntry = identifierChain[identifierChain.length - 1];
+          await addColumnsFromEntry(entry, !!(lastEntry && lastEntry.keySet));
         }
       } catch (err) {}
     }
@@ -2434,7 +2494,7 @@ class AutocompleteResults {
         remainingPath.unshift(sourceMeta.extended_columns[0].name);
       }
       if (remainingPath.length) {
-        if (/value|item|key/i.test(remainingPath[0])) {
+        if (/^(?:value|item|key)$/i.test(remainingPath[0])) {
           fetchedPath.push(remainingPath.shift());
         } else if (sourceMeta.type === 'array') {
           fetchedPath.push('item');
@@ -2452,7 +2512,12 @@ class AutocompleteResults {
 
     // For Hive it could be either:
     // SELECT col.struct FROM db.tbl -or- SELECT col.struct FROM tbl
-    if (path.length > 1 && (this.dialect() === DIALECT.impala || this.dialect() === DIALECT.hive)) {
+    if (
+      path.length > 1 &&
+      (this.dialect() === DIALECT.impala ||
+        this.dialect() === DIALECT.hive ||
+        this.dialect() === FLINK_DIALECT)
+    ) {
       const catalogEntry = await new Promise((resolve, reject) => {
         this.onCancelFunctions.push(reject);
         dataCatalog

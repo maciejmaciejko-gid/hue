@@ -27,6 +27,7 @@ import {
 } from 'apps/editor/components/aceEditor/autocomplete/AutocompleteResults';
 import { Compute, Connector, Namespace } from 'config/types';
 import { SqlReferenceProvider } from './reference/types';
+import { findUnclosedBacktickStart } from './unclosedBacktick';
 
 const identifierEquals = (a?: string, b?: string): boolean =>
   !!a &&
@@ -258,13 +259,44 @@ export const resolveCatalogEntry = (options: {
   return applyCancellable(promise, options);
 };
 
+// Same characters as the default identifier regex of the Ace autocompleter
+const IDENTIFIER_CHAR_REGEX = /[a-zA-Z_0-9$\-\u00A2-\uFFFF]/;
+
+/**
+ * Returns the identifier that precedes the cursor and that will be replaced by an autocomplete suggestion. When the
+ * cursor is inside an unclosed backticked identifier without whitespace the whole quoted text is returned, as it
+ * can contain dots, i.e. for "SELECT `col.a|" it returns "col.a" and not just "a". Backticks in string literals and
+ * comments are ignored.
+ */
+const retrievePrecedingIdentifier = (line: string, column: number): string => {
+  const textBeforeCursor = line.substring(0, column);
+  const backtickStart = findUnclosedBacktickStart(textBeforeCursor);
+  if (backtickStart !== -1) {
+    const quotedPartial = textBeforeCursor.substring(backtickStart + 1);
+    if (!/\s/.test(quotedPartial)) {
+      return quotedPartial;
+    }
+  }
+  let start = textBeforeCursor.length;
+  while (start > 0 && IDENTIFIER_CHAR_REGEX.test(textBeforeCursor[start - 1])) {
+    start--;
+  }
+  return textBeforeCursor.substring(start);
+};
+
 export default {
   autocompleteFilter: autocompleteFilter,
+  /**
+   * Quotes the identifier if needed. By default a dotted identifier is considered as multi-part (e.g. catalog.schema)
+   * and each part is quoted separately, set singleIdentifier for names that are a single identifier, like columns or
+   * fields of nested types, e.g. the column "a.b" is quoted as `a.b` and not as `a`.`b`.
+   */
   backTickIfNeeded: async (
     connector: Connector,
     identifier: string,
     sqlReferenceProvider?: SqlReferenceProvider,
-    forceAppendBacktick?: boolean
+    forceAppendBacktick?: boolean,
+    singleIdentifier?: boolean
   ): Promise<string> => {
     // Determine the quote character based on the connector dialect
     let quoteChar =
@@ -284,7 +316,7 @@ export default {
       return identifier;
     }
     // Check for multi-part identifiers (e.g., catalog.schema)
-    if (identifier.includes('.')) {
+    if (!singleIdentifier && identifier.includes('.')) {
       // Split the identifier into parts and quote each part separately
       return identifier
         .split('.')
@@ -308,7 +340,7 @@ export default {
       reservedKeywords.has(identifier.toUpperCase()) ||
       !/^[A-Za-z][A-Za-z0-9_]*$/.test(identifier)
     ) {
-      return quoteChar + identifier + quoteChar;
+      return quoteChar + identifier.split(quoteChar).join(quoteChar + quoteChar) + quoteChar;
     }
 
     return identifier;
@@ -322,5 +354,6 @@ export default {
     a.last_column === b.last_column,
   identifierEquals: identifierEquals,
   sortSuggestions: sortSuggestions,
-  identifierChainToPath: identifierChainToPath
+  identifierChainToPath: identifierChainToPath,
+  retrievePrecedingIdentifier: retrievePrecedingIdentifier
 };

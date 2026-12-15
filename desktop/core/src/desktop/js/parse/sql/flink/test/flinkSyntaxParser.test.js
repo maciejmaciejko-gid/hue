@@ -27,6 +27,15 @@ describe('flinkSyntaxParser.js', () => {
     expect(result).toBeFalsy();
   });
 
+  it('should not find errors for element access of nested types', () => {
+    const result = flinkSyntaxParser.parseSyntax(
+      "SELECT t.col.a.b, arr[1].x, m['k'].y, arr[1][2] FROM db.tbl t WHERE m['k'] IS NOT NULL",
+      ''
+    );
+
+    expect(result).toBeFalsy();
+  });
+
   it('should report incomplete statement for "SEL"', () => {
     const result = flinkSyntaxParser.parseSyntax('SEL', '');
 
@@ -133,8 +142,12 @@ describe('flinkSyntaxParser.js', () => {
       'SELECT',
       'SET',
       'ALTER',
+      'DESC',
+      'EXECUTE',
       'INSERT',
+      'REPLACE',
       'CREATE',
+      'END',
       'SHOW',
       'USE',
       'DROP',
@@ -153,8 +166,12 @@ describe('flinkSyntaxParser.js', () => {
       'select',
       'set',
       'alter',
+      'desc',
+      'execute',
       'insert',
+      'replace',
       'create',
+      'end',
       'show',
       'use',
       'drop',
@@ -220,14 +237,15 @@ describe('flinkSyntaxParser.js', () => {
     expect(result).toBeFalsy();
   });
 
-  it('should not find errors for "DESCRIBE ctlg.db.tbl"', () => {
-    const result = flinkSyntaxParser.parseSyntax('DESCRIBE ctlg.db.tbl;', '');
+  it('should not find errors for "DESCRIBE db.tbl"', () => {
+    const result = flinkSyntaxParser.parseSyntax('DESCRIBE db.tbl;', '');
     expect(result).toBeFalsy();
   });
 
   it('should find errors for "DESCRIBE fake.ctlg.db.tbl"', () => {
+    // catalog.db.table is complete, a fourth part is unexpected
     const result = flinkSyntaxParser.parseSyntax('DESCRIBE fake.ctlg.db.tbl;', '');
-    expect(result.incompleteStatement).toBeTruthy();
+    expect(result.expectedStatementEnd).toBeTruthy();
   });
 
   it('should report incomplete statement for "DESCRIBE"', () => {

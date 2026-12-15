@@ -50,7 +50,7 @@ describe('flinkAutocompleteParser.js CREATE statements', () => {
     assertAutoComplete({
       beforeCursor: 'CREATE ',
       afterCursor: '',
-      containsKeywords: ['DATABASE', 'ROLE', 'SCHEMA', 'TABLE', 'VIEW'],
+      containsKeywords: ['CATALOG', 'DATABASE', 'FUNCTION', 'MODEL', 'OR REPLACE TABLE', 'TABLE', 'VIEW'],
       expectedResult: {
         lowerCase: false
       }
@@ -80,17 +80,6 @@ describe('flinkAutocompleteParser.js CREATE statements', () => {
       });
     });
 
-    it('should suggest keywords for "CREATE SCHEMA |"', () => {
-      assertAutoComplete({
-        beforeCursor: 'CREATE SCHEMA ',
-        afterCursor: '',
-        expectedResult: {
-          lowerCase: false,
-          suggestKeywords: ['IF NOT EXISTS']
-        }
-      });
-    });
-
     it('should suggest keywords for "CREATE DATABASE | bla;"', () => {
       assertAutoComplete({
         beforeCursor: 'CREATE DATABASE ',
@@ -103,10 +92,10 @@ describe('flinkAutocompleteParser.js CREATE statements', () => {
     });
   });
 
-  describe('CREATE ROLE', () => {
-    it('should handle "CREATE ROLE boo; |"', () => {
+  describe('CREATE CATALOG', () => {
+    it('should handle "CREATE CATALOG boo WITH (\'type\' = \'hive\'); |"', () => {
       assertAutoComplete({
-        beforeCursor: 'CREATE ROLE boo; ',
+        beforeCursor: "CREATE CATALOG boo WITH ('type' = 'hive'); ",
         afterCursor: '',
         noErrors: true,
         containsKeywords: ['SELECT'],
@@ -124,7 +113,8 @@ describe('flinkAutocompleteParser.js CREATE statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['IF NOT EXISTS']
+          suggestKeywords: ['IF NOT EXISTS'],
+          suggestDatabases: { appendDot: true }
         }
       });
     });
@@ -256,7 +246,7 @@ describe('flinkAutocompleteParser.js CREATE statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['SELECT']
+          suggestKeywords: ['SELECT', 'WITH']
         }
       });
     });
@@ -267,7 +257,7 @@ describe('flinkAutocompleteParser.js CREATE statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['SELECT']
+          suggestKeywords: ['SELECT', 'WITH']
         }
       });
     });

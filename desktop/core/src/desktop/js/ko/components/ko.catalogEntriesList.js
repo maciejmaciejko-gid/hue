@@ -338,6 +338,9 @@ class CatalogEntriesList {
     self.transformData = function (response, isComplex, dataType) {
       const encodeToHtml = value => JSON.stringify(value).replace(/"/g, '&quot;');
       const decodeFromHtml = str => str.replace(/&quot;/g, '"');
+      // Complex values are either JSON strings (e.g. Hive) or already parsed objects (e.g. Flink)
+      const parseComplex = value =>
+        typeof value === 'string' ? JSON.parse(decodeFromHtml(value)) : value || {};
 
       let { data, meta } = response;
 
@@ -350,16 +353,20 @@ class CatalogEntriesList {
             { name: 'value', type: '' }
           ];
           data = data.map(item => {
-            const jsonDict = JSON.parse(decodeFromHtml(item[0]));
+            const jsonDict = parseComplex(item[0]);
             const keys = Object.keys(jsonDict).map(encodeToHtml);
             const values = Object.values(jsonDict).map(encodeToHtml);
             return [keys, values];
           });
-        } else if (dataType === 'struct' && data.length > 0 && data[0].length > 0) {
-          const jsonDict = JSON.parse(decodeFromHtml(data[0][0]));
+        } else if (
+          (dataType === 'struct' || dataType === 'row') &&
+          data.length > 0 &&
+          data[0].length > 0
+        ) {
+          const jsonDict = parseComplex(data[0][0]);
           meta = Object.keys(jsonDict).map(key => ({ name: key, type: '' }));
           data = data.map(item => {
-            const jsonValues = Object.values(JSON.parse(decodeFromHtml(item[0])));
+            const jsonValues = Object.values(parseComplex(item[0]));
             return jsonValues.map(encodeToHtml);
           });
         }

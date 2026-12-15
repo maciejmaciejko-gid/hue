@@ -29,7 +29,10 @@ const findNameInHierarchy = async (entry, searchCondition) => {
   if (entry) {
     return await sqlUtils.backTickIfNeeded(
       entry.catalogEntry.getConnector(),
-      entry.catalogEntry.name
+      entry.catalogEntry.name,
+      undefined,
+      undefined,
+      entry.catalogEntry.isField()
     );
   }
 };
@@ -228,11 +231,29 @@ class AssistDbEntry {
     let entry = this;
     const sourceType = entry.sourceType;
     const parts = [];
+    const isFlink = entry.catalogEntry.getDialect() === 'flink';
     while (entry != null) {
       if (entry.catalogEntry.isTableOrView()) {
         break;
       }
-      if (entry.catalogEntry.isArray() || entry.catalogEntry.isMapValue()) {
+      const parentCatalogEntry = entry.parent && entry.parent.catalogEntry;
+      if (isFlink && parentCatalogEntry && parentCatalogEntry.isMap() && entry.catalogEntry.name === 'key') {
+        // Flink: map keys aren't fields, they're accessible with MAP_KEYS(col) that returns an array of the keys
+        const mapKeys = `MAP_KEYS(${await entry.parent.getComplexName()})`;
+        parts.reverse();
+        return parts.length ? mapKeys + '[1]' + parts.join('') : mapKeys;
+      }
+      if (isFlink && parentCatalogEntry && parentCatalogEntry.isMultiset()) {
+        // Flink: multiset elements can't be accessed, the multiset itself is used instead
+        return await entry.parent.getComplexName();
+      }
+      if (isFlink && parentCatalogEntry && parentCatalogEntry.isArray() && entry.catalogEntry.name === 'item') {
+        // Flink: col[1].field
+        parts.push('[1]');
+      } else if (isFlink && parentCatalogEntry && parentCatalogEntry.isMap() && entry.catalogEntry.name === 'value') {
+        // Flink: col['key'].field
+        parts.push("['key']");
+      } else if (!isFlink && (entry.catalogEntry.isArray() || entry.catalogEntry.isMapValue())) {
         if (sourceType === 'hive') {
           parts.push('[]');
         }
@@ -240,7 +261,10 @@ class AssistDbEntry {
         parts.push(
           await sqlUtils.backTickIfNeeded(
             entry.catalogEntry.getConnector(),
-            entry.catalogEntry.name
+            entry.catalogEntry.name,
+            undefined,
+            undefined,
+            true
           )
         );
         parts.push('.');

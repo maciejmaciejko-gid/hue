@@ -58,5 +58,42 @@ describe('sqlUtils.ts', () => {
     it('should only append the closing quote when forced', async () => {
       expect(await quote('hive', true)).toEqual('hive"');
     });
+
+    it('should quote a single identifier with dots as a whole', async () => {
+      const flinkConnector = { dialect: 'flink', dialect_properties: {} } as unknown as Connector;
+      const quoteSingle = (identifier: string) =>
+        sqlUtils.backTickIfNeeded(flinkConnector, identifier, sqlReferenceProvider, false, true);
+
+      expect(await quoteSingle('column.a.b.c')).toEqual('`column.a.b.c`');
+      expect(await quoteSingle('column')).toEqual('column');
+      expect(await quoteSingle('a`b')).toEqual('`a``b`');
+      expect(
+        await sqlUtils.backTickIfNeeded(flinkConnector, 'a.b', sqlReferenceProvider, true, true)
+      ).toEqual('a.b`');
+    });
+  });
+
+  describe('retrievePrecedingIdentifier', () => {
+    it('should return the identifier before the cursor', () => {
+      expect(sqlUtils.retrievePrecedingIdentifier('SELECT col', 10)).toEqual('col');
+      expect(sqlUtils.retrievePrecedingIdentifier('SELECT col.ab', 13)).toEqual('ab');
+      expect(sqlUtils.retrievePrecedingIdentifier('SELECT col.', 11)).toEqual('');
+      expect(sqlUtils.retrievePrecedingIdentifier('SELECT `col`.ab', 15)).toEqual('ab');
+    });
+
+    it('should return the whole text of an unclosed backticked identifier', () => {
+      expect(sqlUtils.retrievePrecedingIdentifier('SELECT `col.a', 13)).toEqual('col.a');
+      expect(sqlUtils.retrievePrecedingIdentifier('SELECT `col.a` FROM', 13)).toEqual('col.a');
+      expect(sqlUtils.retrievePrecedingIdentifier('SELECT `col`.`a.b', 17)).toEqual('a.b');
+      expect(sqlUtils.retrievePrecedingIdentifier('SELECT `my col', 14)).toEqual('col');
+    });
+
+    it('should ignore backticks in string literals and comments', () => {
+      expect(sqlUtils.retrievePrecedingIdentifier("SELECT '`',col", 14)).toEqual('col');
+      expect(sqlUtils.retrievePrecedingIdentifier('SELECT "`", col', 15)).toEqual('col');
+      expect(sqlUtils.retrievePrecedingIdentifier("SELECT 'it\\'s `', col", 21)).toEqual('col');
+      expect(sqlUtils.retrievePrecedingIdentifier("SELECT '`', `col.a", 18)).toEqual('col.a');
+      expect(sqlUtils.retrievePrecedingIdentifier('SELECT /* ` */ col', 18)).toEqual('col');
+    });
   });
 });

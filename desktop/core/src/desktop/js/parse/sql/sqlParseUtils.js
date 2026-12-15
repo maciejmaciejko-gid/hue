@@ -15,6 +15,7 @@
 // limitations under the License.
 
 import stringDistance from 'sql/stringDistance';
+import { findUnclosedBacktickStart } from 'sql/unclosedBacktick';
 
 // endsWith polyfill from hue_utils.js, needed as workers live in their own js environment
 if (!String.prototype.endsWith) {
@@ -570,7 +571,18 @@ export const initSharedAutocomplete = parser => {
   const PARTIAL_AFTER_REGEX = /^[0-9a-zA-Z_`]*(?:\((?:[^)]*\))?)?/;
 
   parser.identifyPartials = function (beforeCursor, afterCursor) {
-    const beforeMatch = beforeCursor.match(PARTIAL_BEFORE_REGEX);
+    let beforeMatch = beforeCursor.match(PARTIAL_BEFORE_REGEX);
+    // Inside an unclosed backticked identifier the partial starts at the backtick as it can contain dots, spaces etc.
+    // i.e. "SELECT `col.a|" has the partial "`col.a" and not just "a".
+    // Backticks in string literals and comments are ignored, i.e. "SELECT '`', col|" has the partial "col".
+    const currentLine = beforeCursor.substring(beforeCursor.lastIndexOf('\n') + 1);
+    const backtickStart = findUnclosedBacktickStart(currentLine);
+    if (backtickStart !== -1) {
+      const quotedPartial = currentLine.substring(backtickStart);
+      if (/^`[^\s`]*$/.test(quotedPartial)) {
+        beforeMatch = [quotedPartial];
+      }
+    }
     const afterMatch = afterCursor.match(PARTIAL_AFTER_REGEX);
     return {
       left: beforeMatch ? beforeMatch[0].length : 0,

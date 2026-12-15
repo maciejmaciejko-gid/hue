@@ -112,7 +112,6 @@
   import { SqlReferenceProvider } from 'sql/reference/types';
   import hueDebug from 'utils/hueDebug';
 
-  const aceUtil = <Ace.AceUtil>ace.require('ace/autocomplete/util');
   const HashHandler = <typeof Ace.HashHandler>ace.require('ace/keyboard/hash_handler').HashHandler;
   const REFRESH_STATEMENT_LOCATIONS_EVENT = 'editor.refresh.statement.locations';
 
@@ -329,7 +328,7 @@
             const pos = this.editor.getCursorPosition();
             if (this.active && this.autocompleter && this.autocompleter.onPartial) {
               this.autocompleter.onPartial(
-                aceUtil.retrievePrecedingIdentifier(
+                sqlUtils.retrievePrecedingIdentifier(
                   this.editor.session.getLine(pos.row),
                   pos.column
                 )
@@ -355,7 +354,7 @@
         const session = this.editor.getSession();
         const pos = this.editor.getCursorPosition();
         const line = session.getLine(pos.row);
-        const prefix = aceUtil.retrievePrecedingIdentifier(line, pos.column);
+        const prefix = sqlUtils.retrievePrecedingIdentifier(line, pos.column);
         const newBase = session.doc.createAnchor(pos.row, pos.column - prefix.length);
 
         if (!this.base || newBase.column !== this.base.column || newBase.row !== this.base.row) {

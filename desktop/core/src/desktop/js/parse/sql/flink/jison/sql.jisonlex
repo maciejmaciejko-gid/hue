@@ -29,93 +29,186 @@
 <between>'AND'                             { this.popState(); return 'BETWEEN_AND'; }
 
 // Reserved Keywords
+'ADD'                                      { return 'ADD'; }
+'AFTER'                                    { return 'AFTER'; }
 'ALL'                                      { return 'ALL'; }
 'ALTER'                                    { parser.determineCase(yytext); parser.addStatementTypeLocation('ALTER', yylloc, yy.lexer.upcomingInput()); return 'ALTER'; }
 'AND'                                      { return 'AND'; }
+'ARRAY'                                    { return 'ARRAY'; }
 'AS'                                       { return 'AS'; }
 'ASC'                                      { return 'ASC'; }
+'BEGIN'                                    { return 'BEGIN'; }
 'BETWEEN'                                  { this.begin('between'); return 'BETWEEN'; }
 'BIGINT'                                   { return 'BIGINT'; }
+'BINARY'                                   { return 'BINARY'; }
 'BOOLEAN'                                  { return 'BOOLEAN'; }
+'BUCKETS'                                  { return 'BUCKETS'; }
 'BY'                                       { return 'BY'; }
+'BYTES'                                    { return 'BYTES'; }
 'CASCADE'                                  { return 'CASCADE'; }
 'CASE'                                     { return 'CASE'; }
+'CATALOG'                                  { return 'CATALOG'; }
+'CATALOGS'                                 { return 'CATALOGS'; }
 'CHAR'                                     { return 'CHAR'; }
+'COLUMNS'                                  { return 'COLUMNS'; }
 'COMMENT'                                  { return 'COMMENT'; }
+'CONSTRAINT'                               { return 'CONSTRAINT'; }
+'CONSTRAINTS'                              { return 'CONSTRAINTS'; }
 'CREATE'                                   { parser.determineCase(yytext); return 'CREATE'; }
 'CROSS'                                    { return 'CROSS'; }
+'CUMULATE'                                 { return 'CUMULATE'; }
 'CURRENT'                                  { return 'CURRENT'; }
 'DATABASE'                                 { return 'DATABASE'; }
+'DATABASES'                                { return 'DATABASES'; }
+'DATE'                                     { return 'DATE'; }
+'DAY'                                      { return 'DAY'; }
+'DAYS'                                     { return 'DAYS'; }
 'DECIMAL'                                  { return 'DECIMAL'; }
 'DESC'                                     { return 'DESC'; }
 'DESCRIBE'                                 { parser.determineCase(yytext); parser.addStatementTypeLocation('DESCRIBE', yylloc); return 'DESCRIBE'; }
+'DESCRIPTOR'                               { return 'DESCRIPTOR'; }
 'DISTINCT'                                 { return 'DISTINCT'; }
+'DISTRIBUTED'                              { return 'DISTRIBUTED'; }
+'DISTRIBUTION'                             { return 'DISTRIBUTION'; }
 'DIV'                                      { return 'ARITHMETIC_OPERATOR'; }
 'DOUBLE'                                   { return 'DOUBLE'; }
 'DROP'                                     { parser.determineCase(yytext); parser.addStatementTypeLocation('DROP', yylloc, yy.lexer.upcomingInput()); return 'DROP'; }
 'ELSE'                                     { return 'ELSE'; }
 'END'                                      { return 'END'; }
+'ENFORCED'                                 { return 'ENFORCED'; }
+'EXCLUDING'                                { return 'EXCLUDING'; }
+'EXECUTE'                                  { return 'EXECUTE'; }
 'EXISTS'                                   { parser.yy.correlatedSubQuery = true; return 'EXISTS'; }
+'EXTENDED'                                 { return 'EXTENDED'; }
 'FALSE'                                    { return 'FALSE'; }
+'FIRST'                                    { return 'FIRST'; }
 'FLOAT'                                    { return 'FLOAT'; }
 'FOLLOWING'                                { return 'FOLLOWING'; }
+'FOR'                                      { return 'FOR'; }
 'FROM'                                     { parser.determineCase(yytext); return 'FROM'; }
 'FULL'                                     { return 'FULL'; }
+'FUNCTION'                                 { return 'FUNCTION'; }
+'FUNCTIONS'                                { return 'FUNCTIONS'; }
+'GENERATED'                                { return 'GENERATED'; }
 'GROUP'                                    { return 'GROUP'; }
+'HASH'                                     { return 'HASH'; }
 'HAVING'                                   { return 'HAVING'; }
+'HOP'                                      { return 'HOP'; }
+'HOUR'                                     { return 'HOUR'; }
+'HOURS'                                    { return 'HOURS'; }
 'IF'                                       { return 'IF'; }
+'ILIKE'                                    { return 'ILIKE'; }
 'IN'                                       { return 'IN'; }
+'INCLUDING'                                { return 'INCLUDING'; }
 'INNER'                                    { return 'INNER'; }
+'INPUT'                                    { return 'INPUT'; }
 'INSERT'                                   { return 'INSERT'; }
 'INT'                                      { return 'INT'; }
+'INTERVAL'                                 { return 'INTERVAL'; }
 'INTO'                                     { return 'INTO'; }
 'IS'                                       { return 'IS'; }
+'JAR'                                      { return 'JAR'; }
+'JARS'                                     { return 'JARS'; }
+'JAVA'                                     { return 'JAVA'; }
+'JOB'                                      { return 'JOB'; }
+'JOBS'                                     { return 'JOBS'; }
 'JOIN'                                     { return 'JOIN'; }
+'KEY'                                      { return 'KEY'; }
+'LANGUAGE'                                 { return 'LANGUAGE'; }
 'LEFT'                                     { return 'LEFT'; }
 'LIKE'                                     { return 'LIKE'; }
 'LIMIT'                                    { return 'LIMIT'; }
+'LOCAL'                                    { return 'LOCAL'; }
+'MAP'                                      { return 'MAP'; }
+'MATERIALIZED'                             { return 'MATERIALIZED'; }
+'METADATA'                                 { return 'METADATA'; }
+'MINUTE'                                   { return 'MINUTE'; }
+'MINUTES'                                  { return 'MINUTES'; }
+'MODEL'                                    { return 'MODEL'; }
+'MODELS'                                   { return 'MODELS'; }
+'MODIFY'                                   { return 'MODIFY'; }
+'MODULES'                                  { return 'MODULES'; }
+'MONTH'                                    { return 'MONTH'; }
+'MONTHS'                                   { return 'MONTHS'; }
+'MULTISET'                                 { return 'MULTISET'; }
 'NOT'                                      { return 'NOT'; }
 'NULL'                                     { return 'NULL'; }
 'ON'                                       { return 'ON'; }
 'OPTION'                                   { return 'OPTION'; }
+'OPTIONS'                                  { return 'OPTIONS'; }
 'OR'                                       { return 'OR'; }
 'ORDER'                                    { return 'ORDER'; }
 'OUTER'                                    { return 'OUTER'; }
+'OUTPUT'                                   { return 'OUTPUT'; }
+'OVERWRITE'                                { return 'OVERWRITE'; }
+'OVERWRITING'                              { return 'OVERWRITING'; }
 'PARTITION'                                { return 'PARTITION'; }
+'PARTITIONED'                              { return 'PARTITIONED'; }
+'PARTITIONS'                               { return 'PARTITIONS'; }
 'PRECEDING'                                { return 'PRECEDING'; }
+'PRIMARY'                                  { return 'PRIMARY'; }
+'PROCEDURES'                               { return 'PROCEDURES'; }
 'PURGE'                                    { return 'PURGE'; }
+'PYTHON'                                   { return 'PYTHON'; }
 'RANGE'                                    { return 'RANGE'; }
 'REGEXP'                                   { return 'REGEXP'; }
+'RENAME'                                   { return 'RENAME'; }
+'REPLACE'                                  { return 'REPLACE'; }
+'RESET'                                    { return 'RESET'; }
+'RESTRICT'                                 { return 'RESTRICT'; }
 'RIGHT'                                    { return 'RIGHT'; }
 'RLIKE'                                    { return 'RLIKE'; }
-'ROW'                                      { return 'ROW'; }
 'ROLE'                                     { return 'ROLE'; }
+'ROW'                                      { return 'ROW'; }
 'ROWS'                                     { return 'ROWS'; }
+'SCALA'                                    { return 'SCALA'; }
 'SCHEMA'                                   { return 'SCHEMA'; }
+'SECOND'                                   { return 'SECOND'; }
+'SECONDS'                                  { return 'SECONDS'; }
 'SELECT'                                   { parser.determineCase(yytext); parser.addStatementTypeLocation('SELECT', yylloc); return 'SELECT'; }
 'SEMI'                                     { return 'SEMI'; }
+'SESSION'                                  { return 'SESSION'; }
 'SET'                                      { parser.determineCase(yytext); parser.addStatementTypeLocation('SET', yylloc); return 'SET'; }
 'SHOW'                                     { parser.determineCase(yytext); parser.addStatementTypeLocation('SHOW', yylloc); return 'SHOW'; }
 'SMALLINT'                                 { return 'SMALLINT'; }
+'STATEMENT'                                { return 'STATEMENT'; }
 'STRING'                                   { return 'STRING'; }
+'SYSTEM'                                   { return 'SYSTEM'; }
 'TABLE'                                    { return 'TABLE'; }
+'TABLES'                                   { return 'TABLES'; }
+'TEMPORARY'                                { return 'TEMPORARY'; }
 'THEN'                                     { return 'THEN'; }
+'TIME'                                     { return 'TIME'; }
 'TIMESTAMP'                                { return 'TIMESTAMP'; }
+'TIMESTAMP_LTZ'                            { return 'TIMESTAMP_LTZ'; }
 'TINYINT'                                  { return 'TINYINT'; }
 'TO'                                       { return 'TO'; }
 'TRUE'                                     { return 'TRUE'; }
 'TRUNCATE'                                 { parser.determineCase(yytext); parser.addStatementTypeLocation('TRUNCATE', yylloc, yy.lexer.upcomingInput()); return 'TRUNCATE'; }
+'TUMBLE'                                   { return 'TUMBLE'; }
 'UNBOUNDED'                                { return 'UNBOUNDED'; }
 'UNION'                                    { return 'UNION'; }
+'UNNEST'                                   { return 'UNNEST'; }
 'UPDATE'                                   { parser.determineCase(yytext); return 'UPDATE'; }
 'USE'                                      { parser.determineCase(yytext); parser.addStatementTypeLocation('USE', yylloc); return 'USE'; }
+'USER'                                     { return 'USER'; }
+'USING'                                    { return 'USING'; }
 'VALUES'                                   { return 'VALUES'; }
+'VARBINARY'                                { return 'VARBINARY'; }
 'VARCHAR'                                  { return 'VARCHAR'; }
 'VIEW'                                     { return 'VIEW'; }
+'VIEWS'                                    { return 'VIEWS'; }
+'VIRTUAL'                                  { return 'VIRTUAL'; }
+'WATERMARK'                                { return 'WATERMARK'; }
+'WATERMARKS'                               { return 'WATERMARKS'; }
 'WHEN'                                     { return 'WHEN'; }
 'WHERE'                                    { return 'WHERE'; }
 'WITH'                                     { parser.determineCase(yytext); parser.addStatementTypeLocation('WITH', yylloc); return 'WITH'; }
+'WITHOUT'                                  { return 'WITHOUT'; }
+'YEAR'                                     { return 'YEAR'; }
+'YEARS'                                    { return 'YEARS'; }
 
+'ZONE'                                     { return 'ZONE'; }
 // Non-reserved Keywords
 'OVER'                                     { return 'OVER'; }
 'ROLE'                                     { return 'ROLE'; }
@@ -158,6 +251,7 @@ ROW_NUMBER\s*\(                            { yy.lexer.unput('('); yytext = 'row_
 '&&'                                       { return 'AND'; }
 '||'                                       { return 'OR'; }
 
+'=>'                                       { return '=>'; }
 '='                                        { return '='; }
 '<'                                        { return '<'; }
 '>'                                        { return '>'; }

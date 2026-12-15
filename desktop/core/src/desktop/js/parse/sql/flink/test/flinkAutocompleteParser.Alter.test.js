@@ -53,6 +53,7 @@ describe('flinkAutocompleteParser.js ALTER statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
+          suggestKeywords: ['IF EXISTS'],
           suggestTables: { onlyTables: true },
           suggestDatabases: { appendDot: true }
         }

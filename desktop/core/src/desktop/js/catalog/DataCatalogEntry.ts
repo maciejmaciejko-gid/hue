@@ -704,7 +704,9 @@ export default class DataCatalogEntry {
         // TODO: Move to connector attributes
         if (
           sourceMeta &&
-          (this.getDialect() === 'impala' || this.getDialect() === 'hive') &&
+          (this.getDialect() === 'impala' ||
+            this.getDialect() === 'hive' ||
+            this.getDialect() === 'flink') &&
           this.isComplex()
         ) {
           const fieldSourceMeta = <FieldSourceMeta>sourceMeta;
@@ -1263,10 +1265,10 @@ export default class DataCatalogEntry {
       this.path.length < 3 ||
       (!this.definition && !this.sourceMeta) ||
       (!!this.sourceMeta &&
-        /^(?:struct|array|map)/i.test((<FieldSourceMeta>this.sourceMeta).type)) ||
+        /^(?:struct|row|array|map|multiset)/i.test((<FieldSourceMeta>this.sourceMeta).type)) ||
       (!!this.definition &&
         !!this.definition.type &&
-        /^(?:struct|array|map)/i.test(this.definition.type))
+        /^(?:struct|row|array|map|multiset)/i.test(this.definition.type))
     );
   }
 
@@ -1489,10 +1491,10 @@ export default class DataCatalogEntry {
     const sourceMeta = <FieldSourceMeta>this.sourceMeta;
     return !!(
       this.path.length > 2 &&
-      ((sourceMeta && /^(?:struct|array|map)/i.test(sourceMeta.type)) ||
+      ((sourceMeta && /^(?:struct|row|array|map|multiset)/i.test(sourceMeta.type)) ||
         (this.definition &&
           this.definition.type &&
-          /^(?:struct|array|map)/i.test(this.definition.type)))
+          /^(?:struct|row|array|map|multiset)/i.test(this.definition.type)))
     );
   }
 
@@ -1511,6 +1513,17 @@ export default class DataCatalogEntry {
     return (
       (!!this.sourceMeta && /^array/i.test((<FieldSourceMeta>this.sourceMeta).type)) ||
       (!!this.definition && !!this.definition.type && /^array/i.test(this.definition.type))
+    );
+  }
+
+  /**
+   * Returns true if the entry is a Flink multiset. It will be accurate once the source meta has been loaded or if
+   * loaded from a parent entry via getChildren().
+   */
+  isMultiset(): boolean {
+    return (
+      (!!this.sourceMeta && /^multiset/i.test((<FieldSourceMeta>this.sourceMeta).type)) ||
+      (!!this.definition && !!this.definition.type && /^multiset/i.test(this.definition.type))
     );
   }
 
@@ -1538,7 +1551,7 @@ export default class DataCatalogEntry {
    * a parent entry via getChildren().
    *
    * The returned string is always lower case and for complex entries the type definition is stripped to
-   * either 'array', 'map' or 'struct'.
+   * either 'array', 'map', 'struct', 'row' or 'multiset' (Flink).
    */
   getType(): string {
     let type = this.getRawType();

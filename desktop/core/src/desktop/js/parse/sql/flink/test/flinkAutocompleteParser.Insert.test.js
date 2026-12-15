@@ -80,8 +80,7 @@ describe('flinkAutocompleteParser.js INSERT statements', () => {
         expectedResult: {
           lowerCase: false,
           suggestTables: {},
-          suggestDatabases: { appendDot: true },
-          suggestKeywords: ['TABLE']
+          suggestDatabases: { appendDot: true }
         }
       });
     });
@@ -89,18 +88,6 @@ describe('flinkAutocompleteParser.js INSERT statements', () => {
     it('should suggest tables for "INSERT INTO baa.|"', () => {
       assertAutoComplete({
         beforeCursor: 'INSERT INTO baa.',
-        afterCursor: '',
-        noErrors: true,
-        expectedResult: {
-          lowerCase: false,
-          suggestTables: { identifierChain: [{ name: 'baa' }] }
-        }
-      });
-    });
-
-    it('should suggest tables for "INSERT INTO TABLE baa.|"', () => {
-      assertAutoComplete({
-        beforeCursor: 'INSERT INTO TABLE baa.',
         afterCursor: '',
         noErrors: true,
         expectedResult: {
@@ -122,16 +109,5 @@ describe('flinkAutocompleteParser.js INSERT statements', () => {
       });
     });
 
-    it('should suggest keywords for "INSERT INTO TABLE baa |"', () => {
-      assertAutoComplete({
-        beforeCursor: 'INSERT INTO TABLE baa ',
-        afterCursor: '',
-        containsKeywords: ['VALUES'],
-        noErrors: true,
-        expectedResult: {
-          lowerCase: false
-        }
-      });
-    });
   });
 });
