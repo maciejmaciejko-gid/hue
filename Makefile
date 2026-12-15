@@ -45,7 +45,7 @@
 # ==========
 # Here we summarize the flow of the build logic. Lines represent dependency.
 #
-#                  virtual-bootstrap.py
+#                      virtualenv
 #                            |
 #                  virtual-env (./env)
 #                            |
@@ -111,7 +111,7 @@ include Makefile.tarball
 # Build docs (unused)
 ###################################
 test_prep:
-	@$(ENV_PYTHON) -m pip install -r $(REQUIREMENT_TEST_FILE)
+	@PIP_BUILD_CONSTRAINT=$(ROOT)/desktop/core/build-constraints.txt $(ENV_PYTHON) -m pip install -r $(REQUIREMENT_TEST_FILE)
 
 ###################################
 # Build docs (unused)
@@ -137,7 +137,7 @@ $(info "SYS_PIP is $(SYS_PIP)")
 $(info "ENV_PIP is $(ENV_PIP)")
 $(info "PYTHON_INCLUDE_DIR is $(PYTHON_INCLUDE_DIR)")
 $(info "PYTHON_H is $(PYTHON_H)")
-$(info "PIP_VERSION is $(PIP_VERSION)")
+$(info "PIP_BOOTSTRAP_REQUIREMENTS_FILE is $(PIP_BOOTSTRAP_REQUIREMENTS_FILE)")
 $(info "VIRTUAL_ENV_VERSION is $(VIRTUAL_ENV_VERSION)")
 $(info "RELOCATABLE is $(RELOCATABLE)")
 $(info "LOCAL_PY_BIN is $(LOCAL_PY_BIN)")
@@ -155,15 +155,21 @@ virtual-env: $(BLD_DIR_ENV)/bin/python
 $(BLD_DIR_ENV)/bin/python:
 	@echo "--- Creating virtual environment for $(PYTHON_VER) ---"
 	@mkdir -p $(BLD_DIR_ENV)
-	@$(SYS_PYTHON) -m pip install --upgrade pip==$(PIP_VERSION)
+	@$(SYS_PYTHON) -m pip install --upgrade --require-hashes -r $(PIP_BOOTSTRAP_REQUIREMENTS_FILE)
 	@$(SYS_PYTHON) -m pip install virtualenv==$(VIRTUAL_ENV_VERSION) virtualenv-make-relocatable==$(VIRTUAL_ENV_RELOCATABLE_VERSION)
-	@$(SYS_PYTHON) -m virtualenv --copies -p $(PYTHON_VER) $(BLD_DIR_ENV)
-	@$(ENV_PYTHON) -m pip install virtualenv==$(VIRTUAL_ENV_VERSION) virtualenv-make-relocatable==$(VIRTUAL_ENV_RELOCATABLE_VERSION)
+	@$(SYS_PYTHON) -m virtualenv $(VIRTUAL_ENV_COPY_OPT) -p $(PYTHON_VER) $(BLD_DIR_ENV)
+	@# virtualenv seeds the pip wheel it embeds, which can be older than the bootstrap pip; upgrade it so the
+	@# shipped env does not keep an old pip (and its vendored, outdated CA bundle).
+	@$(ENV_PYTHON) -m pip install --upgrade --require-hashes -r $(PIP_BOOTSTRAP_REQUIREMENTS_FILE)
+	@# virtualenv is only needed on the build host (above). The shipped env needs just the relocator,
+	@# which does not import virtualenv.
+	@$(ENV_PYTHON) -m pip install virtualenv-make-relocatable==$(VIRTUAL_ENV_RELOCATABLE_VERSION)
 	@$(eval RELOCATABLE := $(shell which virtualenv-make-relocatable))
 	@echo "REQUIREMENT_FILE is $(REQUIREMENT_FILE)"
-	@$(ENV_PIP) install -r $(REQUIREMENT_FILE)
+	@echo "--- Building from source with setuptools < 82 in the build environment (cx-Oracle compatibility) ---"
+	@PIP_BUILD_CONSTRAINT=$(ROOT)/desktop/core/build-constraints.txt $(ENV_PIP) install -r $(REQUIREMENT_FILE)
 	@echo "--- Virtual environment setup complete for $(PYTHON_VER) ---"
-	@$(ENV_PIP) install $(NAVOPTAPI_WHL)
+	@PIP_BUILD_CONSTRAINT=$(ROOT)/desktop/core/build-constraints.txt $(ENV_PIP) install $(NAVOPTAPI_WHL)
 	@echo "--- Finished installing $(NAVOPTAPI_WHL) into virtual-env ---"
 ###################################
 # Build desktop

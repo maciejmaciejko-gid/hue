@@ -1378,6 +1378,14 @@ AUTH = ConfigSection(
             type=coerce_bool,
             help=_("Verify custom JWT signature.")
         ),
+        SSL_CERT_CA_VERIFY=Config(
+            key="ssl_cert_ca_verify",
+            dynamic_default=default_ssl_validate,
+            type=coerce_bool,
+            help=_("Choose whether Hue should validate the certificate presented by the JWT key server. "
+                   "Disabling this allows an attacker able to intercept the connection to supply their own "
+                   "signing keys, so only turn it off against a trusted endpoint with a self-signed certificate.")
+        ),
       )
     ),
 ))
@@ -2271,35 +2279,6 @@ TASK_SERVER_V2 = ConfigSection(
       default=60
     ),
 ))
-
-
-def has_channels():
-  return WEBSOCKETS.ENABLED.get()
-
-
-WEBSOCKETS = ConfigSection(
-  key="websockets",
-  help=_("Django channels Websockets configuration. Requires Python 3."),
-  members=dict(
-    ENABLED=Config(
-      key='enabled',
-      default=False,
-      type=coerce_bool,
-      help=_('If websockets channels are to be used for communicating with clients.')
-    ),
-    LAYER_HOST=Config(
-      key='layer_host',
-      default='127.0.0.1',
-      help=_('Layer backend host.')
-    ),
-    LAYER_PORT=Config(
-      key='layer_port',
-      type=int,
-      default=6379,
-      help=_('Layer backend port.')
-    ),
-  )
-)
 
 
 def get_clusters(user):
