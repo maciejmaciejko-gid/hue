@@ -2127,6 +2127,15 @@ class ClusterConfig(object):
         'page': '/kafka/'
       })
 
+    if 'flinkjobs' in self.apps and any(i['interface'] == 'flink' for i in get_ordered_interpreters(self.user)):
+      interpreters.append({
+        'type': 'flinkjobs',
+        'displayName': _('Flink jobs'),
+        'buttonName': _('Jobs'),
+        'tooltip': _('Flink jobs'),
+        'page': '/flinkjobs/'
+      })
+
     if 'hbase' in self.apps:
       interpreters.append({
         'type': 'hbase',

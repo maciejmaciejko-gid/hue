@@ -30,6 +30,7 @@ import getParameter from 'utils/url/getParameter';
 import getSearchParameter from 'utils/url/getSearchParameter';
 import { ASSIST_GET_DATABASE_EVENT, ASSIST_GET_SOURCE_EVENT } from 'ko/components/assist/events';
 import { GLOBAL_ERROR_TOPIC } from 'reactComponents/GlobalAlert/events';
+import FlinkJobsPage from '../js/apps/flinkJobs/FlinkJobsPage';
 import ImporterPage from '../js/apps/newimporter/ImporterPage';
 import StorageBrowserPage from '../js/apps/storageBrowser/StorageBrowserPage';
 
@@ -787,6 +788,16 @@ class OnePageViewModel {
       { url: '/indexer/indexes/*', app: 'indexes' },
       { url: '/indexer/', app: 'indexes' },
       { url: '/indexer/importer/', app: 'importer' },
+      {
+        url: '/flinkjobs/',
+        app: function () {
+          showReactAppPage({
+            appName: 'flinkjobs',
+            component: FlinkJobsPage,
+            title: 'Flink jobs'
+          });
+        }
+      },
       {
         url: '/newimporter/',
         app: function () {

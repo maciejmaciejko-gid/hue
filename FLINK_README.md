@@ -31,6 +31,7 @@ The full syntax supported by the editor is described in
 | check the arguments of a function                           | just `name()` for most functions                       | full signatures with all the variants after a refresh                                            |
 | look at the data of a view                                  | sampled automatically, as views were treated as tables | sampled only on request                                                                          |
 | go from a query to its job                                  | no link                                                | link to the Flink UI in the query logs                                                           |
+| see and stop running jobs                                   | only with `SHOW JOBS` and `STOP JOB` in the editor     | the Flink jobs page in the left sidebar                                                          |
 
 ## Changes
 
@@ -159,7 +160,14 @@ suggestions for that table disappeared.
 - The query logs contain a link to the job in the Flink UI.
 - Many comments at the start of a query don't slow down its analysis.
 
-### 10. Changes not related to Flink
+### 10. Flink jobs
+
+- A new page in the left sidebar lists the jobs of the cluster, links them to the Flink Dashboard and can stop them. See
+  [FLINK_JOBS_APP.md](FLINK_JOBS_APP.md).
+
+**Use case:** find and stop a forgotten streaming job without leaving Hue.
+
+### 11. Changes not related to Flink
 
 - New settings `gunicorn_max_requests` (1200 by default, the previously hardcoded value) and
   `gunicorn_max_requests_jitter` (0 by default).

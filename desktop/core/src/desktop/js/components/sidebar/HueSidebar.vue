@@ -83,6 +83,7 @@
     'dist-cp': `<i class="fa fa-fw fa-files-o"></i>`,
     documents: `<svg class="hi hi-fw"><use href="#hi-documents"></use></svg>`,
     editor: `<svg class="hi hi-fw"><use href="#hi-editor"></use></svg>`,
+    flinkjobs: `<i class="fa fa-fw fa-tasks"></i>`,
     hbase: `<i class="fa fa-fw fa-th-large"></i>`,
     hdfs: `<i class="fa fa-fw fa-files-o"></i>`,
     hive: `<svg class="hi hi-fw"><use href="#hi-hive"></use></svg>`,
@@ -358,6 +359,7 @@
           case 'useradmin_users':
             adaptedName = 'user';
             break;
+          case 'flinkjobs':
           case 'hbase':
           case 'importer':
           case 'newimporter':
