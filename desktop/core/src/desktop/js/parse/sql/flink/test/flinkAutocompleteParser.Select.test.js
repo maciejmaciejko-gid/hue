@@ -6415,4 +6415,34 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
       });
     });
   });
+
+  it('should keep the source of "col.*" in a CTE', () => {
+    const { commonTableExpressions } = flinkAutocompleteParser.parseSql(
+      'WITH src AS (SELECT a.x.y.*, a.* FROM db.tbl a) SELECT s.',
+      ' FROM src s'
+    );
+
+    expect(commonTableExpressions[0].columns).toEqual([
+      {
+        type: 'COLREF',
+        identifierChain: [
+          { name: 'db' },
+          { name: 'tbl' },
+          { name: 'x' },
+          { name: 'y' },
+          { asterisk: true }
+        ]
+      },
+      {
+        type: 'COLREF',
+        tables: [{ alias: 'a', identifierChain: [{ name: 'db' }, { name: 'tbl' }] }]
+      }
+    ]);
+  });
+
+  it('should not fail on an asterisk in a comparison', () => {
+    expect(() =>
+      flinkAutocompleteParser.parseSql('SELECT * FROM a x, b y WHERE x.* = ', '')
+    ).not.toThrow();
+  });
 });

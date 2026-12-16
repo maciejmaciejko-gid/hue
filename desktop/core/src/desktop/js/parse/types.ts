@@ -22,6 +22,8 @@ export interface IdentifierChainEntry {
   name: string;
   cte?: string;
   subQuery?: string;
+  // Set on the last entry for "SELECT col.* ..."
+  asterisk?: boolean;
   // Set when the identifier is followed by an element access, e.g. arr[1] or map['key']
   keySet?: boolean;
 }
@@ -36,6 +38,7 @@ export interface CommonTableExpression {
   alias: string;
   columnAliases?: string[];
   columns?: ColumnDetails[];
+  subQueries?: SubQuery[];
 }
 
 export interface ParsedTable {

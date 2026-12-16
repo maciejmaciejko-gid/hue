@@ -24,6 +24,7 @@ import AutocompleteResults from './autocompleteResults';
 import dataCatalog from 'catalog/dataCatalog';
 import huePubSub from 'utils/huePubSub';
 import I18n from 'utils/i18n';
+import flinkAutocompleteParser from 'parse/sql/flink/flinkAutocompleteParser';
 import LOTS_OF_PARSE_RESULTS from './test/lotsOfParseResults';
 import * as sqlUdfRepository from 'sql/reference/sqlUdfRepository';
 import sqlReferenceRepository from 'sql/reference/sqlReferenceRepository';
@@ -68,14 +69,14 @@ describe('AutocompleteResults.js', () => {
       return CancellablePromise.reject();
     });
 
-  const createSubject = () =>
+  const createSubject = (dialect = 'hive') =>
     new AutocompleteResults({
       snippet: {
         autocompleteSettings: {
           temporaryOnly: false
         },
-        type: () => 'hive',
-        connector: () => ({ id: 'hive', dialect: 'hive' }),
+        type: () => dialect,
+        connector: () => ({ id: dialect, dialect }),
         database: () => 'default',
         namespace: () => ({ id: 'defaultNamespace' }),
         compute: () => ({ id: 'defaultCompute' }),
@@ -779,6 +780,42 @@ describe('AutocompleteResults.js', () => {
     const values = subject.filtered().map(suggestion => suggestion.value);
     expect(values).toEqual(expect.arrayContaining(['active']));
     expect(values).not.toEqual(expect.arrayContaining(['id']));
+  });
+
+  it.each([
+    ['WITH c AS (SELECT a.loc.alts[1] AS x FROM db.src a) SELECT s.x.| FROM c s', ['ip']],
+    ['WITH c AS (SELECT a.loc.geo.* FROM db.src a) SELECT s.| FROM c s', ['city']],
+    ['WITH c AS (SELECT * FROM db.src) SELECT s.loc.geo.| FROM c s', ['city']],
+    ['SELECT s.x.| FROM (SELECT a.loc.alts[1] AS x FROM db.src a) s', ['ip']]
+  ])('should suggest Flink fields of CTE and sub-query columns for "%s"', async (sql, expected) => {
+    const alts = { type: 'array', item: { type: 'row', fields: [{ name: 'ip', type: 'string' }] } };
+    const geo = { type: 'row', fields: [{ name: 'city', type: 'string' }] };
+    const loc = {
+      type: 'row',
+      fields: [
+        { name: 'geo', ...geo },
+        { name: 'alts', ...alts }
+      ]
+    };
+    const meta = {
+      '': { databases: ['default', 'db'] },
+      db: { tables_meta: [{ name: 'src', type: 'Table' }] },
+      'db.src': { columns: ['loc'], extended_columns: [{ name: 'loc', ...loc }] },
+      'db.src.loc': loc,
+      'db.src.loc.geo': geo,
+      'db.src.loc.alts': alts
+    };
+    sourceMetaSpy.mockImplementation(({ entry }) => {
+      const found = meta[entry.path.join('.')];
+      return found ? CancellablePromise.resolve(found) : CancellablePromise.reject();
+    });
+    const subject = createSubject('flink');
+
+    await subject.update(flinkAutocompleteParser.parseSql(...sql.split('|')));
+    await sleep(0);
+
+    const columns = subject.entries().filter(({ isColumn }) => isColumn);
+    expect(columns.map(({ value }) => value)).toEqual(expected);
   });
 
   describe('Test a whole lot of different parse results', () => {

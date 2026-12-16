@@ -821,6 +821,7 @@ ColumnOrArbitraryFunctionRef
  | BasicIdentifierChain '.' '*'
    {
      parser.addAsteriskLocation(@3, $1.concat({ asterisk: true }));
+     $$ = { chain: $1.concat({ asterisk: true }) };
    }
  ;
 

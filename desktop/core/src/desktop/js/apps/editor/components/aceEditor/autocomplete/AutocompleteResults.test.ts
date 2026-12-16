@@ -28,6 +28,7 @@ import * as hueConfig from 'config/hueConfig';
 import { Ace } from 'ext/ace';
 import Executor from '../../../execution/executor';
 import sqlAnalyzerRepository from 'catalog/analyzer/sqlAnalyzerRepository';
+import flinkAutocompleteParser from 'parse/sql/flink/flinkAutocompleteParser';
 import { AutocompleteParseResult } from 'parse/types';
 import { SetDetails, UdfDetails } from 'sql/reference/types';
 import { HueConfig } from 'config/types';
@@ -761,6 +762,110 @@ describe('AutocompleteResults.ts', () => {
       const values = await suggestFields('t2', [{ name: 'arr' }]);
 
       expect(values).not.toEqual(expect.arrayContaining(['city']));
+    });
+  });
+
+  describe('Flink fields of CTE and sub-query columns', () => {
+    interface Field {
+      name: string;
+      type: string;
+      fields?: Field[];
+      item?: Omit<Field, 'name'>;
+    }
+    const str = (name: string): Field => ({ name, type: 'string' });
+    const row = (name: string, ...fields: Field[]): Field => ({ name, type: 'row', fields });
+    const COLUMNS: Field[] = [
+      row(
+        'loc',
+        row('extra', row('ipInfo', str('ip'), row('geo', str('city'), str('country'))), {
+          name: 'alts',
+          type: 'array',
+          item: { type: 'row', fields: [str('altIp'), row('altGeo', str('altCity'))] }
+        })
+      ),
+      str('id')
+    ];
+
+    const suggest = async (statement: string): Promise<string[]> => {
+      mockSourceMetadata({});
+      sourceMetaSpy.mockImplementation(options => {
+        const [database, table, ...columnPath] = options.entry.path;
+        if (!database) {
+          return CancellablePromise.resolve({ databases: ['default', 'kafka'] });
+        }
+        if (!table) {
+          return CancellablePromise.resolve({ tables_meta: [{ name: 'cte_src', type: 'Table' }] });
+        }
+        if (database !== 'kafka' || table !== 'cte_src') {
+          return CancellablePromise.reject();
+        }
+        if (!columnPath.length) {
+          return CancellablePromise.resolve({
+            columns: COLUMNS.map(({ name }) => name),
+            extended_columns: COLUMNS,
+            partition_keys: []
+          });
+        }
+        let current: Omit<Field, 'name'> | undefined = { type: 'row', fields: COLUMNS };
+        columnPath.forEach(name => {
+          current =
+            name === 'item' ? current?.item : current?.fields?.find(field => field.name === name);
+        });
+        return current ? CancellablePromise.resolve(current) : CancellablePromise.reject();
+      });
+
+      const [beforeCursor, afterCursor] = statement.split('|');
+      const parseResult = flinkAutocompleteParser.parseSql(beforeCursor, afterCursor);
+      const suggestions: Suggestion[] = [];
+      await createSubject('flink').update(parseResult as AutocompleteParseResult, suggestions);
+      return suggestions.filter(({ isColumn }) => isColumn).map(({ value }) => value);
+    };
+
+    const CTE =
+      'WITH source AS (SELECT a.loc.extra.alts[1] AS `alt_1`, a.loc.extra.ipInfo.*, ' +
+      'a.loc.extra AS ex, UPPER(a.id) AS up FROM kafka.cte_src a) ';
+    const ALT_FIELDS = ['altGeo', 'altIp'];
+
+    it.each<[string, string[]]>([
+      [`${CTE}SELECT s.alt_1.| FROM source s LIMIT 10`, ALT_FIELDS],
+      [`${CTE}SELECT s.alt_1.alt| FROM source s LIMIT 10`, ALT_FIELDS],
+      [`${CTE}SELECT source.alt_1.| FROM source`, ALT_FIELDS],
+      [`${CTE}SELECT alt_1.| FROM source s`, ALT_FIELDS],
+      [`${CTE}SELECT s.alt_1.altGeo.| FROM source s`, ['altCity']],
+      [`${CTE}SELECT * FROM source s WHERE s.alt_1.| = 'x'`, ALT_FIELDS],
+      // Columns that are expanded from "a.loc.extra.ipInfo.*"
+      [`${CTE}SELECT s.| FROM source s`, ['alt_1', 'ex', 'geo', 'ip', 'up']],
+      [`${CTE}SELECT s.geo.| FROM source s`, ['city', 'country']],
+      // An element access, or not, of an array in the CTE
+      [`${CTE}SELECT s.ex.alts[2].| FROM source s`, ALT_FIELDS],
+      [`${CTE}SELECT s.ex.alts.| FROM source s`, []],
+      [`${CTE}SELECT s.up.| FROM source s`, []],
+      [`${CTE}SELECT s.missing.| FROM source s`, []],
+      ['WITH s AS (SELECT * FROM kafka.cte_src) SELECT s.loc.extra.ipInfo.| FROM s', ['geo', 'ip']],
+      ['WITH s AS (SELECT a.* FROM kafka.cte_src a) SELECT s.| FROM s', ['id', 'loc']],
+      [
+        `${CTE}, s2 AS (SELECT b.alt_1.altGeo AS g FROM source b) SELECT s.g.| FROM s2 s`,
+        ['altCity']
+      ],
+      [`${CTE}, s2 AS (SELECT * FROM source) SELECT s.alt_1.| FROM s2 s`, ALT_FIELDS],
+      [`${CTE}, s2 AS (SELECT b.ex.* FROM source b) SELECT s.| FROM s2 s`, ['alts', 'ipInfo']],
+      // A CTE with the same name as the database
+      [
+        'WITH kafka AS (SELECT a.loc.extra AS e FROM kafka.cte_src a) SELECT k.e.| FROM kafka k',
+        ['alts', 'ipInfo']
+      ],
+      // Sub-queries
+      ['SELECT s.x.| FROM (SELECT a.loc.extra.alts[1] AS x FROM kafka.cte_src a) s', ALT_FIELDS],
+      [
+        'SELECT s.y.| FROM (SELECT q.x.altGeo AS y FROM ' +
+          '(SELECT a.loc.extra.alts[1] AS x FROM kafka.cte_src a) q) s',
+        ['altCity']
+      ],
+      ['SELECT s.loc.| FROM (SELECT * FROM kafka.cte_src) s', ['extra']],
+      // Physical tables aren't affected
+      ['SELECT a.loc.extra.alts[1].| FROM kafka.cte_src a', ALT_FIELDS]
+    ])('should suggest the fields for "%s"', async (statement, expected) => {
+      expect((await suggest(statement)).sort()).toEqual(expected);
     });
   });
 });

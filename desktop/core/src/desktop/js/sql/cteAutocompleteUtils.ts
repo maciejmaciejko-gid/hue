@@ -18,7 +18,8 @@ import {
   ColumnDetails,
   CommonTableExpression,
   IdentifierChainEntry,
-  ParsedTable
+  ParsedTable,
+  SubQuery
 } from 'parse/types';
 import { matchesType } from 'sql/reference/typeUtils';
 import equalIgnoreCase from 'utils/string/equalIgnoreCase';
@@ -106,6 +107,116 @@ const getCtesVisibleFromCte = (
   const cteIndex = commonTableExpressions.indexOf(cte);
   return cteIndex === -1 ? commonTableExpressions : commonTableExpressions.slice(0, cteIndex);
 };
+
+interface ColumnScope {
+  commonTableExpressions: CommonTableExpression[];
+  subQueries: SubQuery[];
+}
+
+const endsWithAsterisk = (identifierChain: IdentifierChainEntry[] = []): boolean =>
+  !!identifierChain[identifierChain.length - 1]?.asterisk;
+
+/**
+ * Follows a column of a CTE or sub-query to the columns it's selected from. A column that isn't listed explicitly can
+ * come from any of the "*" in the select list, all of those are returned.
+ */
+const resolveDerivedColumn = (
+  derived: CommonTableExpression | SubQuery,
+  reference: IdentifierChainEntry[],
+  scope: ColumnScope
+): IdentifierChainEntry[][] => {
+  const columns = derived.columns || [];
+  const columnAliases = 'columnAliases' in derived ? derived.columnAliases : undefined;
+  const [referencedColumn, ...fields] = reference;
+  const expanded: IdentifierChainEntry[][] = [];
+
+  for (let index = 0; index < columns.length; index++) {
+    const { alias, identifierChain, tables } = columns[index];
+    const isAsterisk = !!tables || endsWithAsterisk(identifierChain);
+    if (isAsterisk) {
+      if (columnAliases) {
+        // The position of the columns is unknown from here on
+        return [];
+      }
+      const sources = tables
+        ? tables.map(table => table.identifierChain || [])
+        : [identifierChain!.slice(0, -1)];
+      sources.forEach(source => {
+        expanded.push(...resolveIdentifierChain(source.concat(reference), scope));
+      });
+      continue;
+    }
+
+    const columnName =
+      columnAliases?.[index] || alias || identifierChain?.[identifierChain.length - 1]?.name;
+    if (columnName && equalIgnoreCase(columnName, referencedColumn.name)) {
+      if (!identifierChain?.length) {
+        return []; // An expression, the fields are unknown
+      }
+      const source = identifierChain.concat();
+      if (referencedColumn.keySet) {
+        source.push({ ...source.pop()!, keySet: true });
+      }
+      return resolveIdentifierChain(source.concat(fields), scope);
+    }
+  }
+  return expanded;
+};
+
+const resolveIdentifierChain = (
+  identifierChain: IdentifierChainEntry[],
+  scope: ColumnScope
+): IdentifierChainEntry[][] => {
+  if (!identifierChain.length) {
+    return [];
+  }
+  const [first, ...reference] = identifierChain;
+
+  if (first.subQuery) {
+    const subQuery = scope.subQueries.find(({ alias }) => equalIgnoreCase(alias, first.subQuery));
+    return subQuery && reference.length
+      ? resolveDerivedColumn(subQuery, reference, {
+          commonTableExpressions: scope.commonTableExpressions,
+          subQueries: subQuery.subQueries || []
+        })
+      : [];
+  }
+
+  const cte = findCteByAlias(first.cte || first.name, scope.commonTableExpressions);
+  if (cte && reference.length) {
+    const resolved = resolveDerivedColumn(cte, reference, {
+      commonTableExpressions: getCtesVisibleFromCte(cte, scope.commonTableExpressions),
+      subQueries: cte.subQueries || []
+    });
+    // A CTE can have the same name as the database in "db.tbl.col"
+    return resolved.length || first.cte || reference.length === 1 ? resolved : [identifierChain];
+  }
+  return first.cte ? [] : [identifierChain];
+};
+
+export const isDerivedTable = (
+  table: ParsedTable,
+  commonTableExpressions: CommonTableExpression[] = []
+): boolean =>
+  !!table.identifierChain?.[0]?.subQuery || !!findCteForTable(table, commonTableExpressions);
+
+/**
+ * Resolves a column, or a nested field, of a CTE or sub-query to the physical columns it originates from, e.g. for
+ *
+ *   WITH src AS (SELECT a.info.items[1] AS item FROM db.tbl a) SELECT s.item.| FROM src s
+ *
+ * the column [item] of the table [src] is resolved to [db, tbl, info, items].
+ */
+export const resolveDerivedColumnSources = (
+  table: ParsedTable,
+  columnChain: IdentifierChainEntry[],
+  commonTableExpressions: CommonTableExpression[] = [],
+  subQueries: SubQuery[] = []
+): IdentifierChainEntry[][] =>
+  resolveIdentifierChain((table.identifierChain || []).concat(columnChain), {
+    commonTableExpressions,
+    subQueries
+  });
 
 const columnTypeMatches = (dialect: string, type: string | undefined, types: string[]): boolean => {
   if (typeof type === 'undefined') {
@@ -218,6 +329,18 @@ const addExpandedCteColumns = async <Suggestion extends CteSuggestionLike>(
           suggestionTable,
           visitedCtes,
           visibleCtes: options.visibleCtes
+        });
+      }
+    } else if (endsWithAsterisk(column.identifierChain)) {
+      const sources = resolveIdentifierChain(column.identifierChain!.slice(0, -1), {
+        commonTableExpressions: options.visibleCtes || [],
+        subQueries: cte.subQueries || []
+      });
+      for (const identifierChain of sources) {
+        await adapter.addColumns({ identifierChain }, types, columnSuggestions, {
+          suggestionTable,
+          visitedCtes,
+          visibleCtes: []
         });
       }
     } else if (

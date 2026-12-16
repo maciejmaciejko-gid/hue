@@ -53,7 +53,9 @@ import {
   AddColumnsContext,
   addCteColumns as addCteColumnsFromCte,
   asCteTable,
-  findCteForTable
+  findCteForTable,
+  isDerivedTable,
+  resolveDerivedColumnSources
 } from 'sql/cteAutocompleteUtils';
 import sqlUtils from 'sql/sqlUtils';
 import { matchesType } from 'sql/reference/typeUtils';
@@ -893,7 +895,7 @@ class AutocompleteResults {
               popular: false,
               details: column
             });
-          } else if (column.identifierChain && column.identifierChain.length > 0) {
+          } else if (column.identifierChain?.[column.identifierChain.length - 1]?.name) {
             columnSuggestions.push({
               value: await sqlUtils.backTickIfNeeded(
                 connector,
@@ -959,6 +961,24 @@ class AutocompleteResults {
     context: AddColumnsContext = {}
   ): Promise<void> {
     const visibleCtes = context.visibleCtes || this.parseResult.commonTableExpressions || [];
+    const columnChain =
+      !context.suggestionTable && this.parseResult.suggestColumns?.identifierChain;
+    if (columnChain && columnChain.length && isDerivedTable(table, visibleCtes)) {
+      // The fields of a column in a CTE or sub-query, e.g. "SELECT s.col.| FROM (SELECT a.b AS col FROM tbl a) s"
+      const sources = resolveDerivedColumnSources(
+        table,
+        columnChain,
+        visibleCtes,
+        this.parseResult.subQueries
+      );
+      for (const identifierChain of sources) {
+        await this.addColumns({ identifierChain }, types, columnSuggestions, {
+          suggestionTable: { identifierChain: table.identifierChain },
+          visibleCtes: []
+        });
+      }
+      return;
+    }
     const cte = findCteForTable(table, visibleCtes);
     if (cte) {
       if (
@@ -2273,7 +2293,8 @@ class AutocompleteResults {
             namespace: this.executor.namespace(),
             compute: this.executor.compute(),
             connector: this.executor.connector(),
-            path: <string[]>fetchedPath,
+            // A copy, as the entry keeps a reference to the path and fetchedPath is extended below
+            path: [...(<string[]>fetchedPath)],
             temporaryOnly: this.temporaryOnly
           })
           .then(resolve)

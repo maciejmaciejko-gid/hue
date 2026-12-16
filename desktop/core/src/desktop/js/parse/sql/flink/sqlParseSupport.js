@@ -265,8 +265,9 @@ const initSqlParser = function (parser) {
   };
 
   parser.addColRefIfExists = function (valueExpression) {
-    if (valueExpression.columnReference) {
-      parser.yy.result.colRef = { identifierChain: valueExpression.columnReference };
+    const columnReference = valueExpression.columnReference;
+    if (columnReference && !columnReference[columnReference.length - 1]?.asterisk) {
+      parser.yy.result.colRef = { identifierChain: columnReference };
     }
   };
 

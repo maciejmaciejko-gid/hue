@@ -27,7 +27,9 @@ import sqlUtils from 'sql/sqlUtils';
 import {
   addCteColumns as addCteColumnsFromCte,
   asCteTable,
-  findCteForTable
+  findCteForTable,
+  isDerivedTable,
+  resolveDerivedColumnSources
 } from 'sql/cteAutocompleteUtils';
 import { matchesType } from 'sql/reference/typeUtils';
 import { DIALECT } from 'apps/editor/snippet';
@@ -1123,7 +1125,7 @@ class AutocompleteResults {
               popular: ko.observable(false),
               details: column
             });
-          } else if (column.identifierChain && column.identifierChain.length > 0) {
+          } else if (column.identifierChain?.[column.identifierChain.length - 1]?.name) {
             columnSuggestions.push({
               value: await sqlUtils.backTickIfNeeded(
                 connector,
@@ -1179,6 +1181,23 @@ class AutocompleteResults {
 
   async addColumns(table, types, columnSuggestions, context = {}) {
     const visibleCtes = context.visibleCtes || this.parseResult.commonTableExpressions || [];
+    const columnChain = !context.suggestionTable && this.parseResult.suggestColumns?.identifierChain;
+    if (columnChain && columnChain.length && isDerivedTable(table, visibleCtes)) {
+      // The fields of a column in a CTE or sub-query, e.g. "SELECT s.col.| FROM (SELECT a.b AS col FROM tbl a) s"
+      const sources = resolveDerivedColumnSources(
+        table,
+        columnChain,
+        visibleCtes,
+        this.parseResult.subQueries
+      );
+      for (const identifierChain of sources) {
+        await this.addColumns({ identifierChain }, types, columnSuggestions, {
+          suggestionTable: { identifierChain: table.identifierChain },
+          visibleCtes: []
+        });
+      }
+      return;
+    }
     const cte = findCteForTable(table, visibleCtes);
     if (cte) {
       if (
@@ -2468,7 +2487,8 @@ class AutocompleteResults {
             namespace: this.snippet.namespace(),
             compute: this.snippet.compute(),
             connector: this.snippet.connector(),
-            path: fetchedPath,
+            // A copy, as the entry keeps a reference to the path and fetchedPath is extended below
+            path: fetchedPath.concat(),
             temporaryOnly: this.temporaryOnly
           })
           .then(resolve)

@@ -1817,7 +1817,7 @@ case 872:
      parser.yy.locations[parser.yy.locations.length - 1].type = 'column';
    
 break;
-case 873: case 1038:
+case 873:
 
      parser.addAsteriskLocation(_$[$0], $$[$0-2].concat({ asterisk: true }));
    
@@ -2384,6 +2384,12 @@ case 1037:
      // used for function references with db prefix
      var firstLoc = parser.yy.locations[parser.yy.locations.length - $$[$0].length];
      this.$ = { chain: $$[$0], firstLoc: firstLoc, lastLoc: lastLoc }
+   
+break;
+case 1038:
+
+     parser.addAsteriskLocation(_$[$0], $$[$0-2].concat({ asterisk: true }));
+     this.$ = { chain: $$[$0-2].concat({ asterisk: true }) };
    
 break;
 case 1044:
