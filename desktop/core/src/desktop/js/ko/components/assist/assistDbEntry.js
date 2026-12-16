@@ -533,7 +533,7 @@ class AssistDbEntry {
         '?connector_id=' +
         self.catalogEntry.getConnector().id +
         '&namespace=' +
-        self.catalogEntry.namespace.id;
+        encodeURIComponent(self.catalogEntry.namespace.id);
     } else if (self.catalogEntry.isTableOrView()) {
       url =
         '/metastore/table/' +
@@ -543,7 +543,7 @@ class AssistDbEntry {
         '?connector_id=' +
         self.catalogEntry.getConnector().id +
         '&namespace=' +
-        self.catalogEntry.namespace.id;
+        encodeURIComponent(self.catalogEntry.namespace.id);
     } else {
       return;
     }

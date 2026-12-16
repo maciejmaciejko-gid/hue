@@ -389,7 +389,7 @@ class MetastoreViewModel {
         search = search.replace('?', '');
         search.split('&').forEach(param => {
           if (param.indexOf('namespace=') === 0) {
-            namespaceId = decodeURIComponent(param.replace('namespace=', ''));
+            namespaceId = new URLSearchParams(param).get('namespace');
           } else if (param.indexOf('source_type=') === 0) {
             sourceType = param.replace('source_type=', ''); // Keep old links working
           } else if (param.indexOf('source=') === 0) {

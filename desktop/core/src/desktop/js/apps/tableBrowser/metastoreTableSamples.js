@@ -16,6 +16,8 @@
 
 import * as ko from 'knockout';
 
+import { VIEW_SAMPLE_ON_REQUEST } from 'catalog/DataCatalogEntry';
+
 class MetastoreTableSamples {
   /**
    * @param {Object} options
@@ -28,6 +30,8 @@ class MetastoreTableSamples {
 
     this.hasErrors = ko.observable(false);
     this.errorMessage = ko.observable();
+    this.onRequest = ko.observable(false);
+    this.refreshRequested = false;
     this.loaded = ko.observable(false);
     this.loading = ko.observable(false);
 
@@ -41,10 +45,13 @@ class MetastoreTableSamples {
     if (this.loaded()) {
       return;
     }
+    const refreshCache = this.refreshRequested;
+    this.refreshRequested = false;
     this.hasErrors(false);
+    this.onRequest(false);
     this.loading(true);
     this.metastoreTable.catalogEntry
-      .getSample()
+      .getSample({ refreshCache })
       .then(sample => {
         this.rows(sample.data);
         this.headers(sample.meta.map(meta => meta.name));
@@ -52,13 +59,26 @@ class MetastoreTableSamples {
         this.preview.headers(this.headers());
       })
       .catch(message => {
-        this.errorMessage(message);
-        this.hasErrors(true);
+        if (message === VIEW_SAMPLE_ON_REQUEST) {
+          this.onRequest(true);
+        } else {
+          this.errorMessage(message);
+          this.hasErrors(true);
+        }
       })
       .finally(() => {
         this.loading(false);
         this.loaded(true);
       });
+  }
+
+  /**
+   * Fetches the sample, also when it's only loaded on request (views in Flink).
+   */
+  refresh() {
+    this.loaded(false);
+    this.refreshRequested = true;
+    this.load();
   }
 }
 

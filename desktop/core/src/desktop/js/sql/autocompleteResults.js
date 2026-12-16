@@ -22,6 +22,7 @@ import sqlAnalyzerRepository from 'catalog/analyzer/sqlAnalyzerRepository';
 import dataCatalog from 'catalog/dataCatalog';
 import HueColors from 'utils/hueColors';
 import huePubSub from 'utils/huePubSub';
+import { getUdfScope } from 'sql/reference/udfScope';
 import I18n from 'utils/i18n';
 import sqlUtils from 'sql/sqlUtils';
 import {
@@ -495,12 +496,17 @@ class AutocompleteResults {
     huePubSub.publish('hue.ace.autocompleter.done');
   }
 
+  udfScope() {
+    return getUdfScope(this.snippet.namespace(), this.snippet.database());
+  }
+
   async adjustForUdfArgument() {
     const foundArgumentDetails = (await getArgumentDetailsForUdf(
       sqlReferenceRepository,
       this.snippet.connector(),
       this.parseResult.udfArgument.name,
-      this.parseResult.udfArgument.position
+      this.parseResult.udfArgument.position,
+      this.udfScope()
     )) || [{ type: 'T' }];
 
     if (foundArgumentDetails.length === 0 && this.parseResult.suggestColumns) {
@@ -691,7 +697,8 @@ class AutocompleteResults {
             const types = await getReturnTypesForUdf(
               sqlReferenceRepository,
               this.snippet.connector(),
-              columnAlias.udfRef
+              columnAlias.udfRef,
+              this.udfScope()
             );
             if (types.length === 1) {
               resolvedType = types[0];
@@ -783,7 +790,8 @@ class AutocompleteResults {
             this.snippet.connector(),
             types,
             this.parseResult.suggestAggregateFunctions || false,
-            this.parseResult.suggestAnalyticFunctions || false
+            this.parseResult.suggestAnalyticFunctions || false,
+            this.udfScope()
           );
 
           const firstType = types[0].toUpperCase();
@@ -816,7 +824,8 @@ class AutocompleteResults {
           types = await getReturnTypesForUdf(
             sqlReferenceRepository,
             this.snippet.connector(),
-            suggestFunctions.udfRef
+            suggestFunctions.udfRef,
+            this.udfScope()
           );
         }
       } catch (err) {}
@@ -830,7 +839,8 @@ class AutocompleteResults {
           this.snippet.connector(),
           types,
           this.parseResult.suggestAggregateFunctions || false,
-          this.parseResult.suggestAnalyticFunctions || false
+          this.parseResult.suggestAnalyticFunctions || false,
+          this.udfScope()
         );
         suggestions = functionsToSuggest.map(udf => ({
           category: CATEGORIES.UDF,
@@ -1024,7 +1034,8 @@ class AutocompleteResults {
         types = await getReturnTypesForUdf(
           sqlReferenceRepository,
           this.snippet.connector(),
-          suggestColumns.udfRef
+          suggestColumns.udfRef,
+          this.udfScope()
         );
       } else if (suggestColumns.types) {
         types = suggestColumns.types;
@@ -1911,7 +1922,8 @@ class AutocompleteResults {
         const foundUdfs = await findUdf(
           sqlReferenceRepository,
           this.snippet.connector(),
-          value.aggregateFunction
+          value.aggregateFunction,
+          this.udfScope()
         );
 
         // TODO: Support showing multiple UDFs with the same name but different category in the autocomplete details.

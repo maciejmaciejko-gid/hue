@@ -194,6 +194,7 @@ OptionalShowFromDatabase
      parser.addDatabaseLocation(@2, [ { name: $2 } ]);
      $$ = true;
    }
+ | FromOrIn RegularOrBacktickedIdentifier '.' RegularOrBacktickedIdentifier  -> true
  ;
 
 OptionalShowLike

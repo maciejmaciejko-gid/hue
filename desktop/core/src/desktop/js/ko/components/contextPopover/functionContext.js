@@ -19,6 +19,7 @@ import * as ko from 'knockout';
 import I18n from 'utils/i18n';
 import { findUdf } from 'sql/reference/sqlUdfRepository';
 import sqlReferenceRepository from 'sql/reference/sqlReferenceRepository';
+import { getActiveUdfScope } from 'sql/reference/udfScope';
 
 const TEMPLATE_NAME = 'context-popover-function-details';
 
@@ -45,7 +46,7 @@ class FunctionContextTabs {
     this.loading = ko.observable(true);
     this.hasErrors = ko.observable(false);
 
-    findUdf(sqlReferenceRepository, connector, data.function)
+    findUdf(sqlReferenceRepository, connector, data.function, getActiveUdfScope(connector))
       .then(udfs => {
         // TODO: Support showing multiple UDFs with the same name but different category in the context popover.
         // For instance, trunc appears both for dates with one description and for numbers with another description.

@@ -40,8 +40,9 @@ DEFAULT_DATABASE_PARAM = "default_database"
 LIST_ALL_FUNCTIONS_PARAM = "list_all_functions"
 # Statements that have to work also when the catalog selected in the UI doesn't exist (anymore)
 CATALOG_STATEMENT_REGEX = re.compile(
-  r'^(?:\s|--[^\n]*\n|/\*.*?\*/)*(?:(?:CREATE|DROP|ALTER|USE|SHOW|DESCRIBE|DESC)\s+(?:CREATE\s+)?CATALOGS?|SET|RESET)\b',
-  re.IGNORECASE | re.DOTALL)
+  # The block comment pattern can't match past its end, otherwise many leading comments cause exponential backtracking
+  r'^(?:\s|--[^\n]*\n|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*(?:(?:CREATE|DROP|ALTER|USE|SHOW|DESCRIBE|DESC)\s+(?:CREATE\s+)?CATALOGS?|SET|RESET)\b',
+  re.IGNORECASE)
 
 
 def query_error_handler(func):
@@ -341,15 +342,17 @@ class FlinkSqlApi(Api):
   def autocomplete(self, snippet, database=None, table=None, column=None, nested=None, operation=None):
     response = {}
     catalog = get_catalog(snippet)
+    # Set together with the catalog for the function operations, the database selected in the UI
+    function_database = snippet.get('database') if catalog else None
 
     if operation == 'functions':
-      response['functions'] = self._show_functions(database)
+      response['functions'] = self._show_functions(database, catalog, function_database)
     elif operation == 'function':
       # When function signature is requested the following call is executed:
       # autocomplete(db=<function_name>, table=None, col=None, nested=None, op=function)
       response['function'] = self._show_function(database)
     elif operation == 'describe_functions':
-      response['functions'] = self._describe_functions(database)
+      response['functions'] = self._describe_functions(database, catalog, function_database)
     elif database is None:
       response['databases'] = self._show_databases(catalog)
     elif table is None:
@@ -603,11 +606,28 @@ class FlinkSqlApi(Api):
 
     return parse_tree
 
-  def _show_functions(self, database):
+  def _show_functions(self, database, catalog=None, catalog_database=None):
     if self.list_all_functions:
       return self._show_all_functions()
-    else:
-      return self._show_functions_in_current_db(database)
+    if catalog and catalog_database:
+      try:
+        return self._show_functions_in_catalog(catalog, catalog_database)
+      except Exception as e:
+        # The selected database might not exist anymore
+        LOG.warning('Could not list the functions of %s: %s' % (quote_path(catalog, catalog_database), e))
+    return self._show_functions_in_current_db(database)
+
+  def _show_functions_in_catalog(self, catalog, database):
+    # The functions are resolved from the current database of the session, which isn't necessarily the one selected in
+    # the UI. The user functions that can't be called with just their name are returned fully qualified.
+    functions = self._list_functions(catalog, database, user_scope=False)
+    names = {function['name'] for function in self._list_functions(catalog, database, user_scope=True)}
+    if names:
+      names -= {function['name'] for function in self._list_functions(None, None, user_scope=True)}
+    return [
+      {'name': quote_path(catalog, database, function['name'])} if function['name'] in names else function
+      for function in functions
+    ]
 
   def _show_functions_in_current_db(self, database):
     session = self._get_session()
@@ -644,7 +664,7 @@ class FlinkSqlApi(Api):
     session = self._get_session()
     statement = 'SHOW USER FUNCTIONS' if user_scope else 'SHOW FUNCTIONS'
     if database:
-      statement = statement + ' IN `%(catalog)s`.`%(database)s`' % {'catalog': catalog, 'database': database}
+      statement = statement + ' IN ' + quote_path(catalog, database)
     operation_handle = self.db.execute_statement(session['id'], statement)
     function_list = self._check_status_and_fetch_result(session['id'], operation_handle['operationHandle'])
     return [{'name': function[0]} for function in function_list]
@@ -652,8 +672,8 @@ class FlinkSqlApi(Api):
   def _show_function(self, function_name):
     return self._describe_function(self._get_session(), function_name)
 
-  def _describe_functions(self, database):
-    functions = self._show_functions(database)
+  def _describe_functions(self, database, catalog=None, catalog_database=None):
+    functions = self._show_functions(database, catalog, catalog_database)
     session = self._get_session()
     result = []
     for function in functions:
@@ -689,6 +709,8 @@ class FlinkSqlApi(Api):
     return function
 
   def _quote_function_name(self, function_name):
+    if '`' in function_name:
+      return function_name  # Already quoted, see _show_functions_in_catalog
     if self.list_all_functions:
       # User functions are listed as <catalog_name>.<database_name>.<function_name>, see _show_all_functions
       parts = function_name.split('.')

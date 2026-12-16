@@ -23,7 +23,8 @@ import DataCatalogEntry, {
   NavigatorMeta,
   Sample,
   TableAnalysis,
-  TableSourceMeta
+  TableSourceMeta,
+  VIEW_SAMPLE_ON_REQUEST
 } from 'catalog/DataCatalogEntry';
 import { Compute, Connector, Namespace } from 'config/types';
 import * as CatalogApi from './api';
@@ -372,6 +373,67 @@ describe('DataCatalogEntry.ts', () => {
       const entry = await getColumn('struct<a:int>', connectorOne);
 
       expect(entry.getDisplayType()).toEqual('struct');
+    });
+  });
+
+  describe('getSample for Flink views', () => {
+    const flink = { ...connectorOne, id: 'flinkSamples', dialect: 'flink' } as Connector;
+    let sampleSpy: jest.SpyInstance;
+
+    const getFlinkEntry = (path: string) =>
+      dataCatalog.getEntry({
+        connector: flink,
+        namespace: namespaceOne,
+        compute,
+        path: `viewDb.${path}`
+      });
+
+    beforeEach(async () => {
+      sampleSpy = jest.spyOn(CatalogApi, 'fetchSample').mockImplementation(() =>
+        CancellablePromise.resolve<Sample>({
+          data: [[1]],
+          meta: [{ name: 'col', type: 'INT', comment: '' }],
+          type: 'table'
+        } as Sample)
+      );
+      sampleSpy.mockClear();
+      jest.spyOn(CatalogApi, 'fetchSourceMetadata').mockImplementation(options =>
+        CancellablePromise.resolve(
+          options.entry.path.length === 1
+            ? {
+                tables_meta: [
+                  { name: 'v', type: 'View', comment: null, index: 0 },
+                  { name: 't', type: 'Table', comment: null, index: 1 }
+                ]
+              }
+            : {}
+        )
+      );
+      for (const path of ['v', 'v.col', 'v.col.nested', 't', 't.col']) {
+        (await getFlinkEntry(path)).reset();
+      }
+    });
+
+    it.each(['v', 'v.col', 'v.col.nested'])('should only fetch "%s" on request', async path => {
+      const entry = await getFlinkEntry(path);
+      await expect(entry.getSample()).rejects.toEqual(VIEW_SAMPLE_ON_REQUEST);
+      await expect(entry.getSample()).rejects.toEqual(VIEW_SAMPLE_ON_REQUEST);
+      expect(sampleSpy).not.toHaveBeenCalled();
+
+      expect((await entry.getSample({ refreshCache: true })).data).toEqual([[1]]);
+      expect((await entry.getSample()).data).toEqual([[1]]);
+      expect(sampleSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('should reuse the sample of the view for its columns', async () => {
+      await (await getFlinkEntry('v')).getSample({ refreshCache: true });
+      expect((await (await getFlinkEntry('v.col')).getSample()).data).toEqual([[1]]);
+      expect(sampleSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['t', 't.col'])('should fetch the sample of the table entry "%s"', async path => {
+      expect((await (await getFlinkEntry(path)).getSample()).data).toEqual([[1]]);
+      expect(sampleSpy).toHaveBeenCalledTimes(1);
     });
   });
 

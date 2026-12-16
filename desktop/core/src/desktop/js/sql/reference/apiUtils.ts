@@ -18,6 +18,7 @@ import { post } from 'api/utils';
 import { AUTOCOMPLETE_API_PREFIX } from 'api/urls';
 import { UdfArgument, UdfDetails } from 'sql/reference/types';
 import { Connector } from 'config/types';
+import { UdfScope } from 'sql/reference/udfScope';
 import I18n from 'utils/i18n';
 
 export interface ApiUdf {
@@ -140,10 +141,11 @@ const createUrl = (database?: string, udf?: UdfDetails): string => {
   return AUTOCOMPLETE_API_PREFIX;
 };
 
-const createRequestData = (connector: Connector, operation: string) => ({
+const createRequestData = (connector: Connector, operation: string, scope?: UdfScope) => ({
   notebook: {},
   snippet: JSON.stringify({
-    type: connector.id
+    type: connector.id,
+    ...scope
   }),
   operation: operation
 });
@@ -151,10 +153,11 @@ const createRequestData = (connector: Connector, operation: string) => ({
 export const fetchUdfs = async (
   connector: Connector,
   database?: string,
-  silenceErrors = true
+  silenceErrors = true,
+  scope?: UdfScope
 ): Promise<UdfDetails[]> => {
   const url = createUrl(database);
-  const data = createRequestData(connector, FUNCTIONS_OPERATION);
+  const data = createRequestData(connector, FUNCTIONS_OPERATION, scope);
 
   try {
     const response = await post<{ functions?: ApiUdf[] }>(url, data, {
@@ -172,9 +175,10 @@ export const fetchUdfs = async (
  */
 export const fetchDescribedUdfs = async (
   connector: Connector,
-  silenceErrors = true
+  silenceErrors = true,
+  scope?: UdfScope
 ): Promise<ApiUdf[]> => {
-  const data = createRequestData(connector, DESCRIBE_FUNCTIONS_OPERATION);
+  const data = createRequestData(connector, DESCRIBE_FUNCTIONS_OPERATION, scope);
 
   try {
     const response = await post<{ functions?: ApiUdf[] }>(createUrl(), data, { silenceErrors });
@@ -187,10 +191,11 @@ export const fetchDescribe = async (
   connector: Connector,
   udf: UdfDetails,
   database?: string,
-  silenceErrors = true
+  silenceErrors = true,
+  scope?: UdfScope
 ): Promise<ApiUdf | undefined> => {
   const url = createUrl(database, udf);
-  const data = createRequestData(connector, FUNCTION_OPERATION);
+  const data = createRequestData(connector, FUNCTION_OPERATION, scope);
 
   try {
     const response = await post<{ function?: ApiUdf }>(url, data, { silenceErrors: silenceErrors });

@@ -18,9 +18,11 @@ import sqlAnalyzerRepository from 'catalog/analyzer/sqlAnalyzerRepository';
 import $ from 'jquery';
 import * as ko from 'knockout';
 
+import 'ko/bindings/ko.typeDefinitionTooltip';
 import { ASSIST_KEY_COMPONENT } from './assist/ko.assistKey';
 import componentUtils from './componentUtils';
 import huePubSub from 'utils/huePubSub';
+import { VIEW_SAMPLE_ON_REQUEST } from 'catalog/DataCatalogEntry';
 import noop from 'utils/timing/noop';
 import I18n from 'utils/i18n';
 
@@ -177,7 +179,9 @@ const TEMPLATE = `
         )} <!-- ko if: loadingNav --><i class="fa fa-spinner fa-spin"></i><!-- /ko --></th>
         <th colspan="2">${I18n(
           'Sample'
-        )} <!-- ko if: loadingSamples() || sampleRefreshEnabled() --><i class="fa fa-spinner fa-spin"></i><!-- /ko --> <!-- ko if: sampleRefreshEnabled --><a class="inactive-action" href="javascript: void(0);" data-bind="toggle: sampleRefreshEnabled"><i class="fa fa-stop"></i></a><!-- /ko --></th>
+        )} <!-- ko if: loadingSamples() || sampleRefreshEnabled() --><i class="fa fa-spinner fa-spin"></i><!-- /ko --> <!-- ko if: sampleRefreshEnabled --><a class="inactive-action" href="javascript: void(0);" data-bind="toggle: sampleRefreshEnabled"><i class="fa fa-stop"></i></a><!-- /ko --> <!-- ko if: sampleOnRequest() && !loadingSamples() --><a class="inactive-action" href="javascript: void(0);" data-bind="click: requestSamples" title="${I18n(
+          'The sample of a view is only loaded on request'
+        )}"><i class="fa fa-refresh"></i></a><!-- /ko --></th>
       </tr>
       </thead>
       <!-- ko if: filteredEntries().length -->
@@ -199,7 +203,12 @@ const TEMPLATE = `
             <!-- /ko -->
           </a>
         </td>
-        <td class="type-column" data-bind="text: catalogEntry().getDisplayType(), css: { 'nested-type-column': catalogEntry().getDisplayType().indexOf('<') !== -1 }, attr: { 'title': catalogEntry().getDialect() === 'flink' ? catalogEntry().getDisplayType() : catalogEntry().getRawType() }"></td>
+        <!-- ko if: catalogEntry().getDialect() === 'flink' && catalogEntry().getDisplayType().indexOf('<') !== -1 -->
+        <td class="type-column nested-type-column" data-bind="text: catalogEntry().getDisplayType(), typeDefinitionTooltip: catalogEntry().getDisplayType()"></td>
+        <!-- /ko -->
+        <!-- ko ifnot: catalogEntry().getDialect() === 'flink' && catalogEntry().getDisplayType().indexOf('<') !== -1 -->
+        <td class="type-column" data-bind="text: catalogEntry().getDisplayType(), attr: { 'title': catalogEntry().getRawType() }"></td>
+        <!-- /ko -->
         <!-- ko template: 'entries-table-td-description' --><!-- /ko -->
         <td class="sample-column" data-bind="html: firstSample, attr: { 'title': hueUtils.html2text(firstSample()) }"></td>
         <td class="sample-column" data-bind="html: secondSample, attr: { 'title': hueUtils.html2text(secondSample()) }"></td>
@@ -317,6 +326,8 @@ class CatalogEntriesList {
     self.loading = ko.observable(false);
     self.loadingNav = ko.observable(false);
     self.loadingSamples = ko.observable(false);
+    self.sampleOnRequest = ko.observable(false);
+    self.requestSamples = noop;
     self.hasErrors = ko.observable(false);
     self.refreshSampleInterval = params.refreshSampleInterval;
     self.sampleRefreshEnabled = ko.observable(!!params.refreshSampleInterval);
@@ -614,12 +625,11 @@ class CatalogEntriesList {
       );
 
       if (self.catalogEntry().isTableOrView() || self.catalogEntry().isComplex()) {
-        self.loadingSamples(true);
-
         let firstSampleFetch = true;
 
         const fetchSamples = function () {
           window.clearInterval(self.fetchSampleTimeout);
+          self.loadingSamples(true);
           self.lastSamplePromise = self.catalogEntry().getSample({
             silenceErrors: true,
             cancellable: true,
@@ -669,9 +679,17 @@ class CatalogEntriesList {
                   }
                 });
             })
-            .catch(() => {
+            .catch(reason => {
+              if (reason === VIEW_SAMPLE_ON_REQUEST) {
+                self.sampleOnRequest(true);
+              }
               self.loadingSamples(false);
             });
+        };
+
+        self.requestSamples = () => {
+          firstSampleFetch = false;
+          fetchSamples();
         };
 
         fetchSamples();

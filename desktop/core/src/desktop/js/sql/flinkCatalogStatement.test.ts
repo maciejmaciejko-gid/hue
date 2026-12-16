@@ -17,6 +17,17 @@
 import { getFlinkCatalogChange } from './flinkCatalogStatement';
 
 describe('flinkCatalogStatement.ts', () => {
+  it('should handle many leading comments', () => {
+    const comments = '/* a */ /** b **/ -- c\n'.repeat(2000);
+    const start = Date.now();
+    expect(getFlinkCatalogChange(`${comments}SELECT 1`)).toBeUndefined();
+    expect(getFlinkCatalogChange(`${comments}USE CATALOG b`)).toEqual({
+      type: 'use',
+      catalog: 'b'
+    });
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
   it('should find the catalog of USE statements', () => {
     expect(getFlinkCatalogChange('USE CATALOG abc')).toEqual({ type: 'use', catalog: 'abc' });
     expect(getFlinkCatalogChange('-- test\n/* a */ use catalog `a.b``c` ;')).toEqual({

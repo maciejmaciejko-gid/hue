@@ -386,12 +386,6 @@
   color: @cui-gray-700;
 }
 
-// One line per signature for overloaded functions
-.assist-functions .assist-field-link,
-.assist-functions .assist-field-link:focus {
-  white-space: pre-line;
-}
-
 .assist-field-link-dark,
 .assist-field-link-dark:focus {
   color: @cui-gray-800;
@@ -793,6 +787,7 @@
 
 .assist-function-signature {
   white-space: pre-line;
+  overflow-wrap: anywhere;
   font: 15px/normal @font-family-monospace;
   direction: ltr;
   line-height: 18px;

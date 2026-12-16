@@ -25,6 +25,7 @@ import {
   getUdfCategories
 } from './sqlUdfRepository';
 import { SqlReferenceProvider, UdfCategory } from './types';
+import { UdfScope } from './udfScope';
 
 describe('sqlUdfRepository.ts describe', () => {
   const connector = { id: 'flink', dialect: 'flink' } as Connector;
@@ -111,5 +112,47 @@ describe('sqlUdfRepository.ts describe', () => {
 
     expect(cache).not.toBe(described);
     expect(cache?.[0].functions.LIKE.signature).toEqual('LIKE(<STRING>, <STRING>)');
+  });
+
+  it('should keep the functions of different catalogs apart', async () => {
+    const names = async (scope?: UdfScope) =>
+      (await getUdfCategories(provider, connector, undefined, scope)).flatMap(category =>
+        Object.keys(category.functions)
+      );
+    cache = undefined;
+    jest
+      .spyOn(apiCache, 'getCachedUdfCategories')
+      .mockImplementation(async () => undefined as never);
+    const fetchSpy = jest
+      .spyOn(apiUtils, 'fetchUdfs')
+      .mockImplementation(async (_, __, ___, scope) =>
+        apiUtils.adaptApiFunctions([{ name: `fn_${scope?.catalog}` }])
+      );
+
+    expect(await names({ catalog: 'a', database: 'db' })).toContain('fn_a');
+    expect(await names({ catalog: 'b', database: 'db' })).toEqual(['fn_b', 'avg']);
+    fetchSpy.mockClear();
+    expect(await names({ catalog: 'a', database: 'db' })).not.toContain('fn_b');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('should keep the signatures when the catalog changes', async () => {
+    const store: { [key: string]: UdfCategory[] } = {};
+    jest
+      .spyOn(apiCache, 'getCachedUdfCategories')
+      .mockImplementation(async (_, key) => store[key || '']);
+    jest
+      .spyOn(apiCache, 'setCachedUdfCategories')
+      .mockImplementation(async (_, key, categories) => (store[key || ''] = categories));
+    jest
+      .spyOn(apiUtils, 'fetchUdfs')
+      .mockImplementation(async () => apiUtils.adaptApiFunctions([{ name: 'upper' }]));
+    jest
+      .spyOn(apiUtils, 'fetchDescribedUdfs')
+      .mockImplementation(async () => [{ name: 'upper', signature: 'upper(x)' }]);
+
+    await describeAllUdfs(provider, connector, { catalog: 'c' });
+    const categories = await getUdfCategories(provider, connector, undefined, { catalog: 'd' });
+    expect(categories[0].functions.upper.signature).toEqual('upper(x)');
   });
 });

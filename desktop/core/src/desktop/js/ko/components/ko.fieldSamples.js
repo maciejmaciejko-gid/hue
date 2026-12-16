@@ -17,6 +17,7 @@
 import * as ko from 'knockout';
 
 import componentUtils from './componentUtils';
+import { VIEW_SAMPLE_ON_REQUEST } from 'catalog/DataCatalogEntry';
 import huePubSub from 'utils/huePubSub';
 import html2text from 'utils/html/html2text';
 import I18n from 'utils/i18n';
@@ -52,7 +53,11 @@ const TEMPLATE = `
   <table class="table table-condensed table-nowrap">
     <thead>
     <tr>
-      <th>${I18n('Sample')}</th>
+      <th>${I18n(
+        'Sample'
+      )} <!-- ko if: sampleOnRequest() && !loadingSamples() --><a class="inactive-action" href="javascript: void(0);" data-bind="click: function () { loadSamples(true) }" title="${I18n(
+  'The sample of a view is only loaded on request'
+)}"><i class="fa fa-refresh"></i></a><!-- /ko --></th>
     </tr>
     </thead>
     <!-- ko if: loadingSamples() && (!refreshSampleEnabled() || (refreshSampleEnabled() && columnSamples().length === 0))  -->
@@ -106,6 +111,7 @@ class FieldSamples {
 
     self.hasErrors = ko.observable();
     self.loadingSamples = ko.observable();
+    self.sampleOnRequest = ko.observable(false);
 
     self.showOperations =
       !self.catalogEntry().isTemporary &&
@@ -178,6 +184,7 @@ class FieldSamples {
     const self = this;
     window.clearTimeout(self.refreshSampleTimeout);
     self.cancelRunningQueries();
+    self.hasErrors(false);
     self.loadingSamples(true);
     const samplePromise = self.catalogEntry().getSample({
       silenceErrors: true,
@@ -192,8 +199,12 @@ class FieldSamples {
           self.columnSamples(samples.data);
         }
       })
-      .catch(() => {
-        self.hasErrors(true);
+      .catch(reason => {
+        if (reason === VIEW_SAMPLE_ON_REQUEST) {
+          self.sampleOnRequest(true);
+        } else {
+          self.hasErrors(true);
+        }
       })
       .finally(() => {
         self.loadingSamples(false);

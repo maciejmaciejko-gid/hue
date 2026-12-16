@@ -686,7 +686,13 @@ ${ components.menubar(is_embeddable) }
     <i data-bind="visible: loading" class='fa fa-spinner fa-spin' style="display: none;"></i>
   </div>
   <!-- /ko -->
-  <!-- ko if: loaded() && !hasErrors() -->
+  <!-- ko if: loaded() && onRequest() -->
+  <div class="empty-message">
+    ${ _('The sample of a view is only loaded on request.') }
+    <a href="javascript: void(0);" data-bind="click: refresh"><i class="fa fa-refresh"></i> ${ _('Refresh') }</a>
+  </div>
+  <!-- /ko -->
+  <!-- ko if: loaded() && !hasErrors() && !onRequest() -->
   <!-- ko template: { if: rows().length, name: 'metastore-samples-table' } --><!-- /ko -->
   <div data-bind="visible: !rows().length && metastoreTable.catalogEntry.isView()" style="display: none;" class="empty-message">${ _('The view does not contain any data.') }</div>
   <div data-bind="visible: !rows().length && !metastoreTable.catalogEntry.isView()" style="display: none;" class="empty-message">${ _('The table does not contain any data.') }</div>

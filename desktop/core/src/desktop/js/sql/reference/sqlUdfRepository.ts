@@ -27,6 +27,7 @@ import I18n from 'utils/i18n';
 import huePubSub from 'utils/huePubSub';
 import { clearUdfCache, getCachedUdfCategories, setCachedUdfCategories } from './apiCache';
 import { ApiUdf, fetchDescribe, fetchDescribedUdfs, fetchUdfs } from './apiUtils';
+import { getUdfScopeKey, UdfScope } from './udfScope';
 
 export const CLEAR_UDF_CACHE_EVENT = 'hue.clear.udf.cache';
 export const DESCRIBE_UDF_EVENT = 'hue.describe.udf';
@@ -34,15 +35,17 @@ export const UDF_DESCRIBED_EVENT = 'hue.udf.described';
 
 const IGNORED_UDF_REGEX = /^[!=$%&*+-/<>^|~]+$/;
 
+// The last described UDFs of a connector, regardless of the scope they were listed for
+const DESCRIBED_UDFS_CACHE_KEY = 'HUE_DESCRIBED_UDFS';
+
 const mergedUdfPromises: { [attr: string]: Promise<UdfCategory[]> } = {};
 
-const getMergedUdfKey = (connector: Connector, database?: string): string => {
-  let key = connector.id;
-  if (database) {
-    key += '_' + database;
-  }
-  return key;
-};
+// The UDFs are cached per database and, when the connector has catalogs, per scope
+const getCacheKey = (database?: string, scope?: UdfScope): string | undefined =>
+  database || getUdfScopeKey(scope);
+
+const getMergedUdfKey = (connector: Connector, cacheKey?: string): string =>
+  cacheKey ? `${connector.id}_${cacheKey}` : connector.id;
 
 const findUdfsToAdd = (
   apiUdfs: UdfDetails[],
@@ -84,9 +87,10 @@ const mergeWithApiUdfs = async (
   categories: UdfCategory[],
   connector: Connector,
   database?: string,
-  cachedCategories?: UdfCategory[]
+  cachedCategories?: UdfCategory[],
+  scope?: UdfScope
 ) => {
-  const apiUdfs = await fetchUdfs(connector, database);
+  const apiUdfs = await fetchUdfs(connector, database, true, scope);
 
   if (apiUdfs.length) {
     const additionalUdfs = findUdfsToAdd(apiUdfs, categories);
@@ -112,12 +116,14 @@ const mergeWithApiUdfs = async (
 export const getUdfCategories = async (
   sqlReferenceProvider: SqlReferenceProvider,
   connector: Connector,
-  database?: string
+  database?: string,
+  scope?: UdfScope
 ): Promise<UdfCategory[]> => {
-  const promiseKey = getMergedUdfKey(connector, database);
+  const cacheKey = getCacheKey(database, scope);
+  const promiseKey = getMergedUdfKey(connector, cacheKey);
   if (!mergedUdfPromises[promiseKey]) {
     mergedUdfPromises[promiseKey] = new Promise(async resolve => {
-      const cachedCategories = await getCachedUdfCategories(connector, database);
+      const cachedCategories = await getCachedUdfCategories(connector, cacheKey);
       if (cachedCategories) {
         resolve(cachedCategories);
       }
@@ -134,8 +140,12 @@ export const getUdfCategories = async (
           }
         );
       }
-      await mergeWithApiUdfs(categories, connector, database, cachedCategories);
-      await setCachedUdfCategories(connector, database, categories);
+      // Most UDFs are the same in all the catalogs, so the signatures fetched for another one are kept
+      const describedCategories =
+        cachedCategories ||
+        (scope && (await getCachedUdfCategories(connector, DESCRIBED_UDFS_CACHE_KEY)));
+      await mergeWithApiUdfs(categories, connector, database, describedCategories, scope);
+      await setCachedUdfCategories(connector, cacheKey, categories);
       resolve(categories);
     });
   }
@@ -150,11 +160,12 @@ export const canDescribeAllUdfs = (connector: Connector): boolean => connector.d
  */
 export const describeAllUdfs = async (
   sqlReferenceProvider: SqlReferenceProvider,
-  connector: Connector
+  connector: Connector,
+  scope?: UdfScope
 ): Promise<UdfCategory[]> => {
   const [categories, apiUdfs] = await Promise.all([
-    getUdfCategories(sqlReferenceProvider, connector),
-    fetchDescribedUdfs(connector)
+    getUdfCategories(sqlReferenceProvider, connector, undefined, scope),
+    fetchDescribedUdfs(connector, true, scope)
   ]);
   if (apiUdfs.length) {
     const apiUdfIndex = new Map(apiUdfs.map(apiUdf => [apiUdf.name, apiUdf]));
@@ -166,7 +177,10 @@ export const describeAllUdfs = async (
         }
       });
     });
-    await setCachedUdfCategories(connector, undefined, categories);
+    await setCachedUdfCategories(connector, getCacheKey(undefined, scope), categories);
+    if (scope) {
+      await setCachedUdfCategories(connector, DESCRIBED_UDFS_CACHE_KEY, categories);
+    }
   }
   return categories;
 };
@@ -174,9 +188,10 @@ export const describeAllUdfs = async (
 export const findUdf = async (
   sqlReferenceProvider: SqlReferenceProvider,
   connector: Connector,
-  functionName: string
+  functionName: string,
+  scope?: UdfScope
 ): Promise<UdfDetails[]> => {
-  const categories = await getUdfCategories(sqlReferenceProvider, connector);
+  const categories = await getUdfCategories(sqlReferenceProvider, connector, undefined, scope);
   const found: UdfDetails[] = [];
   categories.forEach(category => {
     if (category.functions[functionName]) {
@@ -189,12 +204,13 @@ export const findUdf = async (
 export const getReturnTypesForUdf = async (
   sqlReferenceProvider: SqlReferenceProvider,
   connector: Connector,
-  functionName: string
+  functionName: string,
+  scope?: UdfScope
 ): Promise<string[]> => {
   if (!functionName) {
     return ['T'];
   }
-  const udfs = await findUdf(sqlReferenceProvider, connector, functionName);
+  const udfs = await findUdf(sqlReferenceProvider, connector, functionName, scope);
   if (!udfs.length) {
     let returnTypesPresent = false;
     const returnTypes = new Set<string>();
@@ -217,9 +233,10 @@ export const getUdfsWithReturnTypes = async (
   connector: Connector,
   returnTypes: string[],
   includeAggregate?: boolean,
-  includeAnalytic?: boolean
+  includeAnalytic?: boolean,
+  scope?: UdfScope
 ): Promise<UdfDetails[]> => {
-  const categories = await getUdfCategories(sqlReferenceProvider, connector);
+  const categories = await getUdfCategories(sqlReferenceProvider, connector, undefined, scope);
   const result: UdfDetails[] = [];
   categories.forEach(category => {
     if (
@@ -246,9 +263,10 @@ export const getArgumentDetailsForUdf = async (
   sqlReferenceProvider: SqlReferenceProvider,
   connector: Connector,
   functionName: string,
-  argumentPosition: number
+  argumentPosition: number,
+  scope?: UdfScope
 ): Promise<UdfArgument[]> => {
-  const foundFunctions = await findUdf(sqlReferenceProvider, connector, functionName);
+  const foundFunctions = await findUdf(sqlReferenceProvider, connector, functionName, scope);
   if (!foundFunctions.length) {
     return [{ type: 'T' }];
   }
@@ -288,21 +306,34 @@ huePubSub.subscribe(
     connector: Connector;
     udfName: string;
     database?: string;
+    scope?: UdfScope;
   }): Promise<void> => {
     const categories = await getUdfCategories(
       details.sqlReferenceProvider,
       details.connector,
-      details.database
+      details.database,
+      details.scope
     );
     const foundUdf = findUdfInCategories(categories, details.udfName);
     if (foundUdf && !foundUdf.described) {
-      const apiUdf = await fetchDescribe(details.connector, foundUdf, details.database);
+      const apiUdf = await fetchDescribe(
+        details.connector,
+        foundUdf,
+        details.database,
+        true,
+        details.scope
+      );
       if (apiUdf) {
         applyDescription(foundUdf, apiUdf);
-        await setCachedUdfCategories(details.connector, details.database, categories);
+        await setCachedUdfCategories(
+          details.connector,
+          getCacheKey(details.database, details.scope),
+          categories
+        );
         huePubSub.publish(UDF_DESCRIBED_EVENT, {
           connector: details.connector,
           database: details.database,
+          scope: details.scope,
           udf: foundUdf
         });
       }

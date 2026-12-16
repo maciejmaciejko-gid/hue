@@ -30,6 +30,12 @@ import {
   getUdfCategories,
   UDF_DESCRIBED_EVENT
 } from 'sql/reference/sqlUdfRepository';
+import {
+  ACTIVE_UDF_SCOPE_CHANGED_EVENT,
+  getActiveUdfScope,
+  getUdfScopeKey
+} from 'sql/reference/udfScope';
+import { getShortSignature } from 'sql/reference/udfSignature';
 import huePubSub from 'utils/huePubSub';
 import I18n from 'utils/i18n';
 import { getFromLocalStorage, setInLocalStorage } from 'utils/storageUtils';
@@ -81,7 +87,7 @@ const TEMPLATE = `
                   <a class="black-link" href="javascript: void(0);" data-bind="toggle: open"><i class="fa fa-fw" data-bind="css: { 'fa-chevron-right': !open(), 'fa-chevron-down': open }"></i> <span data-bind="text: name"></span></a>
                   <ul class="assist-functions" data-bind="slideVisible: open, foreach: functions">
                     <li data-bind="tooltip: { title: description, placement: 'left', delay: 1000 }">
-                      <a class="assist-field-link" href="javascript: void(0);" data-bind="draggableText: { text: draggable, meta: { type: 'function' } }, css: { 'blue': $parents[1].selectedFunction() === $data }, multiClick: { click: function () { $parents[1].selectedFunction($data); }, dblClick: function () { huePubSub.publish('editor.insert.at.cursor', { text: draggable }); } }, text: signature"></a>
+                      <a class="assist-field-link" href="javascript: void(0);" data-bind="draggableText: { text: draggable, meta: { type: 'function' } }, css: { 'blue': $parents[1].selectedFunction() === $data }, multiClick: { click: function () { $parents[1].selectedFunction($data); }, dblClick: function () { huePubSub.publish('editor.insert.at.cursor', { text: draggable }); } }, text: shortSignature"></a>
                     </li>
                   </ul>
                 </li>
@@ -138,6 +144,7 @@ class ConnectorUdfCategories {
     this.loading = ko.observable(true);
     this.describing = ko.observable(false);
     this.initialized = false;
+    this.scope = undefined;
 
     this.label = this.connector.displayName;
 
@@ -155,7 +162,9 @@ class ConnectorUdfCategories {
         if (!selectedUdf.loaded()) {
           huePubSub.publish(DESCRIBE_UDF_EVENT, {
             connector: this.connector,
-            udfName: selectedUdf.name
+            sqlReferenceProvider: sqlReferenceRepository,
+            udfName: selectedUdf.name,
+            scope: this.scope
           });
         }
       }
@@ -163,13 +172,16 @@ class ConnectorUdfCategories {
 
     huePubSub.subscribe(UDF_DESCRIBED_EVENT, details => {
       // TODO: Show UDFs from databases in the assist functions panel
-      if (!details.database && details.connector.id === this.connector.id) {
+      if (
+        !details.database &&
+        details.connector.id === this.connector.id &&
+        getUdfScopeKey(details.scope) === getUdfScopeKey(this.scope)
+      ) {
         this.categories().some(category =>
           category.functions.some(udf => {
             if (udf.name === details.udf.name) {
               udf.loaded(details.udf.described);
               udf.signature(details.udf.signature);
-              udf.signatureMatch(escape(details.udf.signature));
               udf.description(details.udf.description);
               udf.descriptionMatch(details.udf.description);
               udf.loaded(details.udf.described);
@@ -177,6 +189,20 @@ class ConnectorUdfCategories {
             }
           })
         );
+      }
+    });
+
+    let scopeTimeout = -1;
+    huePubSub.subscribe(ACTIVE_UDF_SCOPE_CHANGED_EVENT, connector => {
+      if (this.initialized && connector.id === this.connector.id) {
+        // The catalog and database are often set right after each other
+        window.clearTimeout(scopeTimeout);
+        scopeTimeout = window.setTimeout(() => {
+          if (getActiveUdfScope(this.connector) !== this.scope) {
+            this.selectedFunction(undefined);
+            this.getUdfs();
+          }
+        }, 100);
       }
     });
 
@@ -191,27 +217,21 @@ class ConnectorUdfCategories {
         category.functions.forEach(fn => {
           if (fn.signature().toLowerCase().indexOf(lowerCaseQuery) === 0) {
             fn.weight = 2;
-            fn.signatureMatch(highlightSignature(fn.signature(), lowerCaseQuery));
             fn.descriptionMatch(fn.description());
             result.push(fn);
           } else if (fn.signature().toLowerCase().indexOf(lowerCaseQuery) !== -1) {
             fn.weight = 1;
-            fn.signatureMatch(highlightSignature(fn.signature(), lowerCaseQuery));
             fn.descriptionMatch(fn.description());
             result.push(fn);
           } else if (
             fn.description() &&
             fn.description().toLowerCase().indexOf(lowerCaseQuery) !== -1
           ) {
-            fn.signatureMatch(escape(fn.signature()));
             fn.descriptionMatch(fn.description().replace(replaceRegexp, '<b>$1</b>'));
             fn.weight = 0;
             result.push(fn);
-          } else {
-            fn.signatureMatch(escape(fn.signature()));
-            if (fn.descriptionMatch() !== fn.description()) {
-              fn.descriptionMatch(fn.description());
-            }
+          } else if (fn.descriptionMatch() !== fn.description()) {
+            fn.descriptionMatch(fn.description());
           }
         });
       });
@@ -229,8 +249,8 @@ class ConnectorUdfCategories {
     if (this.initialized) {
       return;
     }
-    await this.getUdfs();
     this.initialized = true;
+    await this.getUdfs();
   }
 
   async refresh() {
@@ -249,21 +269,24 @@ class ConnectorUdfCategories {
       return;
     }
     this.describing(true);
+    const scope = this.scope;
     try {
       const described = new Map();
-      (await describeAllUdfs(sqlReferenceRepository, this.connector)).forEach(category => {
+      (await describeAllUdfs(sqlReferenceRepository, this.connector, scope)).forEach(category => {
         Object.values(category.functions).forEach(udf => {
           if (udf.described) {
             described.set(udf.name, udf);
           }
         });
       });
+      if (scope !== this.scope) {
+        return; // The functions of another catalog or database are shown by now
+      }
       this.categories().forEach(category => {
         category.functions.forEach(fn => {
           const udf = described.get(fn.name);
           if (udf && !fn.loaded()) {
             fn.signature(udf.signature);
-            fn.signatureMatch(escape(udf.signature));
             fn.description(udf.description);
             fn.descriptionMatch(udf.description);
             fn.loaded(true);
@@ -277,19 +300,39 @@ class ConnectorUdfCategories {
 
   async getUdfs() {
     this.loading(true);
+    const scope = getActiveUdfScope(this.connector);
+    this.scope = scope;
     const categories = [];
-    const functions = await getUdfCategories(sqlReferenceRepository, this.connector);
+    const functions = await getUdfCategories(
+      sqlReferenceRepository,
+      this.connector,
+      undefined,
+      scope
+    );
+    if (scope !== this.scope) {
+      return; // The catalog or database has changed in the meantime
+    }
+    const openCategories = new Set(
+      this.categories()
+        .filter(category => category.open())
+        .map(category => category.name)
+    );
     functions.forEach(category => {
       const koCategory = {
         name: category.name,
-        open: ko.observable(false),
+        open: ko.observable(openCategories.has(category.name)),
         functions: Object.keys(category.functions).map(key => {
           const fn = category.functions[key];
+          const signature = ko.observable(fn.signature);
+          const shortSignature = ko.pureComputed(() => getShortSignature(signature()));
           return {
             name: fn.name,
             draggable: fn.draggable,
-            signature: ko.observable(fn.signature),
-            signatureMatch: ko.observable(escape(fn.signature)),
+            signature,
+            shortSignature,
+            signatureMatch: ko.pureComputed(() =>
+              highlightSignature(shortSignature(), (this.query() || '').toLowerCase())
+            ),
             description: ko.observable(fn.description),
             descriptionMatch: ko.observable(fn.description),
             loaded: ko.observable(fn.described)

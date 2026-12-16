@@ -14,13 +14,14 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.test import TestCase
 
 from desktop.lib.django_test_util import make_logged_in_client
-from notebook.connectors.flink_sql import FlinkSqlApi
+from notebook.connectors.flink_sql import CATALOG_STATEMENT_REGEX, FlinkSqlApi
 from notebook.connectors.flink_sql_types import FlinkTypeParseError, parse_column
 from useradmin.models import User
 
@@ -345,6 +346,46 @@ class TestFlinkApi(TestCase):
       ]
     }
     assert client.close_statement.call_count == 3
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_functions_of_selected_catalog(self, client_mock):
+    client = client_mock.return_value
+    client.create_session.return_value = {'sessionHandle': self.TEST_SESSION_HANDLE}
+    client.info.return_value = {'version': '2.0.0'}
+    client.execute_statement.side_effect = lambda session_handle, statement: {'operationHandle': statement}
+    results = {
+      'SHOW FUNCTIONS': [['upper'], ['temp_fn'], ['fn_a']],
+      'SHOW USER FUNCTIONS': [['temp_fn'], ['fn_a']],
+      'SHOW FUNCTIONS IN `b`.`default`': [['upper'], ['temp_fn'], ['fn_b']],
+      'SHOW USER FUNCTIONS IN `b`.`default`': [['temp_fn'], ['fn_b']],
+      'DESCRIBE FUNCTION EXTENDED `upper`': [['signature', 'upper(x)']],
+      'DESCRIBE FUNCTION EXTENDED `temp_fn`': [['signature', 'temp_fn(x)']],
+      'DESCRIBE FUNCTION EXTENDED `b`.`default`.`fn_b`': [['signature', 'b.default.fn_b(x)']],
+    }
+    client.fetch_results.side_effect = lambda session, operation, token: {
+      'resultType': 'PAYLOAD', 'results': {'data': [{'fields': fields} for fields in results[operation]]}
+    }
+    flink_api = FlinkSqlApi(self.user, interpreter=self.interpreter)
+    flink_api.create_session(lang='flink', properties=None)
+
+    snippet = {'catalog': 'b', 'database': 'default'}
+    names = ['upper', 'temp_fn', '`b`.`default`.`fn_b`']
+    assert flink_api.autocomplete(snippet=snippet, operation='functions') == {'functions': [{'name': name} for name in names]}
+    described = flink_api.autocomplete(snippet=snippet, operation='describe_functions')['functions']
+    assert [function['name'] for function in described] == names
+    assert all(function['signature'] for function in described)
+
+    # The database doesn't exist (anymore)
+    assert flink_api.autocomplete(snippet={'catalog': 'b', 'database': 'gone'}, operation='functions') == {
+      'functions': [{'name': 'upper'}, {'name': 'temp_fn'}, {'name': 'fn_a'}]
+    }
+
+  def test_catalog_statement_regex_with_many_comments(self):
+    comments = '/* a */ /** b **/ -- c\n' * 2000
+    start = time.time()
+    assert not CATALOG_STATEMENT_REGEX.match(comments + 'SELECT 1')
+    assert CATALOG_STATEMENT_REGEX.match(comments + 'USE CATALOG b')
+    assert time.time() - start < 1
 
   @patch('notebook.connectors.flink_sql.FlinkSqlClient')
   def test_quote_function_name(self, client_mock):

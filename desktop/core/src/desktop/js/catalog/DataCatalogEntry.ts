@@ -266,6 +266,12 @@ export interface SqlAnalyzerMeta extends TimestampedData {
   hueTimestamp?: number;
 }
 
+/**
+ * The reason getSample() is rejected with when the sample of a view is only fetched on request, i.e. with the
+ * refreshCache option
+ */
+export const VIEW_SAMPLE_ON_REQUEST = 'view.sample.on.request';
+
 const cachedOnly = (options?: CatalogGetOptions): boolean => !!(options && options.cachedOnly);
 
 const shouldReload = (options?: CatalogGetOptions & { refreshAnalysis?: boolean }): boolean =>
@@ -528,6 +534,136 @@ export default class DataCatalogEntry {
       this.saveLater();
     });
     return applyCancellable(this.samplePromise, options);
+  }
+
+  /**
+   * Gets the sample of a column from the sample of the table if there is one, otherwise it's fetched unless parentOnly
+   * is set.
+   */
+  private getColumnSample(
+    options?: CatalogGetOptions & { operation?: string },
+    parentOnly?: boolean
+  ): CancellablePromise<Sample> {
+    this.samplePromise = new CancellablePromise<Sample>(async (resolve, reject, onCancel) => {
+      const cancellablePromises: Cancellable[] = [];
+
+      onCancel(() => {
+        cancellablePromises.forEach(promise => promise.cancel());
+      });
+
+      try {
+        const tableEntry = await this.dataCatalog.getEntry({
+          namespace: this.namespace,
+          compute: this.compute,
+          path: this.path.slice(0, 2),
+          definition: { type: 'table' }
+        });
+
+        if (tableEntry && tableEntry.samplePromise) {
+          cancellablePromises.push(applyCancellable(tableEntry.samplePromise, options));
+
+          const parentSample = await tableEntry.samplePromise;
+
+          const colSample = {
+            hueTimestamp: parentSample.hueTimestamp,
+            has_more: parentSample.has_more,
+            type: parentSample.type,
+            data: <FieldSample[][]>[],
+            meta: <SampleMeta[]>[]
+          };
+          if (parentSample.meta) {
+            for (let i = 0; i < parentSample.meta.length; i++) {
+              if (parentSample.meta[i].name.toLowerCase() === this.name.toLowerCase()) {
+                colSample.meta[0] = parentSample.meta[i];
+                parentSample.data.forEach(parentRow => {
+                  colSample.data.push([parentRow[i]]);
+                });
+                break;
+              }
+            }
+          }
+          if (colSample.meta.length) {
+            this.sample = colSample;
+            resolve(this.sample);
+            return;
+          }
+        }
+      } catch {}
+
+      if (cachedOnly(options) || parentOnly) {
+        reject();
+      } else {
+        const reloadPromise = this.reloadSample(options);
+        try {
+          resolve(await reloadPromise);
+        } catch {
+          reject();
+        }
+      }
+    });
+    return applyCancellable(this.samplePromise, options);
+  }
+
+  /**
+   * Gets the sample of a table, or a field in it. It's rejected for views unless the view has been sampled already.
+   */
+  private getSampleUnlessView(
+    options?: CatalogGetOptions & { operation?: string }
+  ): CancellablePromise<Sample> {
+    const promise = new CancellablePromise<Sample>(async (resolve, reject, onCancel) => {
+      let cancelled = false;
+      let samplePromise: CancellablePromise<Sample> | undefined;
+      onCancel(() => {
+        cancelled = true;
+        samplePromise?.cancel();
+      });
+      try {
+        const viewEntry = await this.findView();
+        if (cancelled) {
+          reject();
+          return;
+        }
+        if (viewEntry && !(this.isColumn() && viewEntry.samplePromise)) {
+          reject(VIEW_SAMPLE_ON_REQUEST);
+          return;
+        }
+        if (this.isColumn() && !this.samplePromise) {
+          samplePromise = this.getColumnSample(options, !!viewEntry);
+        } else {
+          samplePromise = this.samplePromise || this.reloadSample(options);
+        }
+        try {
+          resolve(await samplePromise);
+        } catch (err) {
+          if (viewEntry) {
+            this.samplePromise = undefined; // Not in the sample of the view
+            reject(VIEW_SAMPLE_ON_REQUEST);
+          } else {
+            reject(err);
+          }
+        }
+      } catch (err) {
+        reject(err);
+      }
+    });
+    return applyCancellable(promise, options);
+  }
+
+  /**
+   * Returns the view this entry represents or is a field of, if any.
+   */
+  private async findView(): Promise<DataCatalogEntry | undefined> {
+    if (this.isView()) {
+      return this;
+    }
+    // The type is only known for the entries that are listed through the database, not for the ones opened directly
+    const databaseEntry = await this.dataCatalog.getEntry({
+      namespace: this.namespace,
+      compute: this.compute,
+      path: this.path.slice(0, 1)
+    });
+    const tables = await databaseEntry.getChildren({ silenceErrors: true });
+    return tables.find(entry => entry.name === this.path[1] && entry.isView());
   }
 
   private reloadSourceMeta(options?: ReloadOptions): CancellablePromise<SourceMeta> {
@@ -1730,13 +1866,27 @@ export default class DataCatalogEntry {
       operation?: string;
     }
   ): CancellablePromise<Sample> {
-    const config = getLastKnownConfig();
-    if (this.isView() && (!config || !config.hue_config?.allow_sample_data_from_views)) {
+    const viewSamplesAllowed = !!getLastKnownConfig()?.hue_config?.allow_sample_data_from_views;
+    // Sampling a Flink view starts the job behind it, this is only done when explicitly requested
+    const viewSampleOnRequest = this.getDialect() === 'flink' && !viewSamplesAllowed;
+    if (this.isView() && !viewSamplesAllowed && !viewSampleOnRequest) {
       return CancellablePromise.reject();
     }
 
     if (this.samplePromise && this.samplePromise.cancelled) {
       this.samplePromise = undefined;
+    }
+
+    if (
+      viewSampleOnRequest &&
+      !this.isTemporary &&
+      this.path.length > 1 &&
+      !this.samplePromise &&
+      !options?.refreshCache &&
+      !cachedOnly(options) &&
+      (options?.operation || 'default') === 'default'
+    ) {
+      return this.getSampleUnlessView(options);
     }
     // This prevents caching of any non-standard sample queries, i.e. DISTINCT etc.
     if (options && options.operation && options.operation !== 'default') {
@@ -1749,66 +1899,8 @@ export default class DataCatalogEntry {
       return applyCancellable(samplePromise, options);
     }
 
-    // Check if parent has a sample that we can reuse
     if (!this.samplePromise && this.isColumn() && !shouldReload(options)) {
-      this.samplePromise = new CancellablePromise<Sample>(async (resolve, reject, onCancel) => {
-        const cancellablePromises: Cancellable[] = [];
-
-        onCancel(() => {
-          cancellablePromises.forEach(promise => promise.cancel());
-        });
-
-        try {
-          const tableEntry = await this.dataCatalog.getEntry({
-            namespace: this.namespace,
-            compute: this.compute,
-            path: this.path.slice(0, 2),
-            definition: { type: 'table' }
-          });
-
-          if (tableEntry && tableEntry.samplePromise) {
-            cancellablePromises.push(applyCancellable(tableEntry.samplePromise, options));
-
-            const parentSample = await tableEntry.samplePromise;
-
-            const colSample = {
-              hueTimestamp: parentSample.hueTimestamp,
-              has_more: parentSample.has_more,
-              type: parentSample.type,
-              data: <FieldSample[][]>[],
-              meta: <SampleMeta[]>[]
-            };
-            if (parentSample.meta) {
-              for (let i = 0; i < parentSample.meta.length; i++) {
-                if (parentSample.meta[i].name.toLowerCase() === this.name.toLowerCase()) {
-                  colSample.meta[0] = parentSample.meta[i];
-                  parentSample.data.forEach(parentRow => {
-                    colSample.data.push([parentRow[i]]);
-                  });
-                  break;
-                }
-              }
-            }
-            if (colSample.meta.length) {
-              this.sample = colSample;
-              resolve(this.sample);
-              return;
-            }
-          }
-        } catch {}
-
-        if (cachedOnly(options)) {
-          reject();
-        } else {
-          const reloadPromise = this.reloadSample(options);
-          try {
-            resolve(await reloadPromise);
-          } catch {
-            reject();
-          }
-        }
-      });
-      return applyCancellable(this.samplePromise, options);
+      return this.getColumnSample(options);
     }
 
     if (!this.samplePromise && cachedOnly(options)) {

@@ -391,6 +391,7 @@ class MetastoreTable {
 
   reload() {
     this.samples.loaded(false);
+    this.samples.refreshRequested = true;
     this.partitions.loaded(false);
     // Clear will publish when done
     this.catalogEntry.clearCache();

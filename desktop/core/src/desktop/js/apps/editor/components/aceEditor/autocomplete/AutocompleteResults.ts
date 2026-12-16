@@ -67,6 +67,7 @@ import {
   getUdfsWithReturnTypes,
   getReturnTypesForUdf
 } from 'sql/reference/sqlUdfRepository';
+import { getUdfScope, UdfScope } from 'sql/reference/udfScope';
 import I18n from 'utils/i18n';
 import equalIgnoreCase from 'utils/string/equalIgnoreCase';
 
@@ -194,6 +195,10 @@ class AutocompleteResults {
     this.activeDatabase = this.executor.database();
   }
 
+  udfScope(): UdfScope | undefined {
+    return getUdfScope(this.executor.namespace(), this.executor.database());
+  }
+
   dialect(): string {
     return this.executor.connector().dialect || this.executor.connector().type;
   }
@@ -265,7 +270,8 @@ class AutocompleteResults {
       this.sqlReferenceProvider,
       this.executor.connector(),
       this.parseResult.udfArgument!.name,
-      this.parseResult.udfArgument!.position
+      this.parseResult.udfArgument!.position,
+      this.udfScope()
     )) || [{ type: 'T' }];
 
     if (foundArgumentDetails.length === 0 && this.parseResult.suggestColumns) {
@@ -455,7 +461,8 @@ class AutocompleteResults {
             const types = await getReturnTypesForUdf(
               this.sqlReferenceProvider,
               this.executor.connector(),
-              columnAlias.udfRef
+              columnAlias.udfRef,
+              this.udfScope()
             );
             if (types.length === 1) {
               resolvedType = types[0];
@@ -546,7 +553,8 @@ class AutocompleteResults {
             this.executor.connector(),
             types,
             !!this.parseResult.suggestAggregateFunctions,
-            !!this.parseResult.suggestAnalyticFunctions
+            !!this.parseResult.suggestAnalyticFunctions,
+            this.udfScope()
           );
 
           const firstType = types[0].toUpperCase();
@@ -579,7 +587,8 @@ class AutocompleteResults {
           types = await getReturnTypesForUdf(
             this.sqlReferenceProvider,
             this.executor.connector(),
-            suggestFunctions.udfRef
+            suggestFunctions.udfRef,
+            this.udfScope()
           );
         }
       } catch {}
@@ -593,7 +602,8 @@ class AutocompleteResults {
           this.executor.connector(),
           types,
           !!this.parseResult.suggestAggregateFunctions,
-          !!this.parseResult.suggestAnalyticFunctions
+          !!this.parseResult.suggestAnalyticFunctions,
+          this.udfScope()
         );
         suggestions = functionsToSuggest.map(udf => ({
           category: Category.UDF,
@@ -792,7 +802,8 @@ class AutocompleteResults {
         types = await getReturnTypesForUdf(
           this.sqlReferenceProvider,
           this.executor.connector(),
-          suggestColumns.udfRef
+          suggestColumns.udfRef,
+          this.udfScope()
         );
       } else if (suggestColumns.types) {
         types = suggestColumns.types;
@@ -1671,7 +1682,8 @@ class AutocompleteResults {
         const foundUdfs = await findUdf(
           this.sqlReferenceProvider,
           this.executor.connector(),
-          value.aggregateFunction
+          value.aggregateFunction,
+          this.udfScope()
         );
 
         // TODO: Support showing multiple UDFs with the same name but different category in the autocomplete details.

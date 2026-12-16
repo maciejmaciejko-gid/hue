@@ -82,7 +82,7 @@ exports[`ko.fieldSamples.js should render component 1`] = `
   </div><table class="table table-condensed table-nowrap">
     <thead>
     <tr>
-      <th>Sample</th>
+      <th>Sample <!-- ko if: sampleOnRequest() && !loadingSamples() --><!-- /ko --></th>
     </tr>
     </thead>
     <!-- ko if: loadingSamples() && (!refreshSampleEnabled() || (refreshSampleEnabled() && columnSamples().length === 0))  --><!-- /ko -->

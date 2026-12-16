@@ -105,7 +105,14 @@ class DataCatalogContext {
 
   refresh() {
     const self = this;
-    self.catalogEntry().clearCache({ cascade: true }).finally(self.load.bind(self));
+    const catalogEntry = self.catalogEntry();
+    catalogEntry.clearCache({ cascade: true }).finally(() => {
+      if (catalogEntry.getDialect() === 'flink' && catalogEntry.path.length > 1) {
+        // An explicit refresh also loads the sample of a view, see DataCatalogEntry.getSample()
+        catalogEntry.getSample({ refreshCache: true, silenceErrors: true }).catch(() => {});
+      }
+      self.load();
+    });
   }
 
   load() {
@@ -223,7 +230,7 @@ class DataCatalogContext {
         '?connector_id=' +
         self.catalogEntry().getConnector().id +
         '&namespace=' +
-        self.catalogEntry().namespace.id
+        encodeURIComponent(self.catalogEntry().namespace.id)
     );
     huePubSub.publish('context.popover.hide');
     huePubSub.publish('global.search.close');

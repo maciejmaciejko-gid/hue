@@ -22,6 +22,7 @@ import snarkdown from 'snarkdown';
 import AceAutocompleteWrapper from 'apps/notebook/aceAutocompleteWrapper';
 import apiHelper from 'api/apiHelper';
 import dataCatalog from 'catalog/dataCatalog';
+import { getUdfScope, setActiveUdfScope } from 'sql/reference/udfScope';
 import deXSS from 'utils/html/deXSS';
 import hueAnalytics from 'utils/hueAnalytics';
 import huePubSub from 'utils/huePubSub';
@@ -343,6 +344,21 @@ class Snippet {
 
     self.availableDatabases = ko.observableArray();
     self.database = ko.observable();
+
+    // The functions are listed for the catalog and database of the active snippet (Flink)
+    const updateUdfScope = () => {
+      if (self.connector() && self.namespace()?.catalog) {
+        setActiveUdfScope(self.connector(), getUdfScope(self.namespace(), self.database()));
+      }
+    };
+    self.namespace.subscribe(updateUdfScope);
+    self.database.subscribe(updateUdfScope);
+    self.inFocus.subscribe(inFocus => {
+      if (inFocus) {
+        updateUdfScope();
+      }
+    });
+
     let previousDatabase = null;
 
     self.database.subscribe(newValue => {

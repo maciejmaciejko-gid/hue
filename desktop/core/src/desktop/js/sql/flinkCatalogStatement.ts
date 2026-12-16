@@ -20,7 +20,8 @@ export interface FlinkCatalogChange {
   database?: string;
 }
 
-const COMMENTS = '(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[\\s\\S]*?\\*/)*';
+// The block comment pattern can't match past its end, otherwise many leading comments cause exponential backtracking
+const COMMENTS = '(?:\\s|--[^\\n]*(?:\\n|$)|/\\*[^*]*\\*+(?:[^/*][^*]*\\*+)*/)*';
 const IDENTIFIER = '(`(?:[^`]|``)+`|[^\\s`.;]+)';
 
 const USE_CATALOG_REGEX = new RegExp(`^${COMMENTS}USE\\s+CATALOG\\s+${IDENTIFIER}\\s*;?\\s*$`, 'i');

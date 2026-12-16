@@ -36,6 +36,7 @@ import './components/variableSubstitution/VariableSubstitutionKoBridge.vue';
 
 import AceAutocompleteWrapper from 'apps/notebook/aceAutocompleteWrapper';
 import apiHelper from 'api/apiHelper';
+import { getUdfScope, setActiveUdfScope } from 'sql/reference/udfScope';
 import deXSS from 'utils/html/deXSS';
 import Executor from 'apps/editor/execution/executor';
 import hueAnalytics from 'utils/hueAnalytics';
@@ -287,6 +288,21 @@ export default class Snippet {
 
     this.availableDatabases = ko.observableArray();
     this.database = ko.observable();
+
+    // The functions are listed for the catalog and database of the active snippet (Flink)
+    const updateUdfScope = () => {
+      if (this.connector() && this.namespace()?.catalog) {
+        setActiveUdfScope(this.connector(), getUdfScope(this.namespace(), this.database()));
+      }
+    };
+    this.namespace.subscribe(updateUdfScope);
+    this.database.subscribe(updateUdfScope);
+    this.inFocus.subscribe(inFocus => {
+      if (inFocus) {
+        updateUdfScope();
+      }
+    });
+
     let previousDatabase = null;
 
     this.database.subscribe(newValue => {
