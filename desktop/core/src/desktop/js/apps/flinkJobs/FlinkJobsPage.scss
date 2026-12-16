@@ -47,15 +47,19 @@
     color: vars.$fluidx-gray-700;
   }
 
-  .hue-flink-jobs__auto-refresh {
+  .hue-flink-jobs__filter {
     display: flex;
     gap: 8px;
     align-items: center;
     margin: 0;
+  }
 
-    .ant-select {
-      width: 80px;
-    }
+  .hue-flink-jobs__status-select {
+    width: 150px;
+  }
+
+  .hue-flink-jobs__auto-refresh .ant-select {
+    width: 80px;
   }
 
   .hue-flink-jobs__name {

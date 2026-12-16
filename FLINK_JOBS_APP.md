@@ -8,7 +8,7 @@ A page in the left sidebar of Hue that lists the jobs of the Flink cluster and l
 - Lists all the jobs known to the cluster with their name, ID, status and start time (in the time zone of the browser).
 - Shows active jobs first, then failed, canceled and finished ones. Within each of these groups the newest job is first.
   Click a column header to sort by name, status or start time.
-- Filters the list by name or ID.
+- Filters the list by name or ID and by status.
 - Links every job to the Flink Dashboard.
 - Stops an active job after a confirmation. The job is canceled **without a savepoint**.
 - Loads the list when the page is opened, after a job is stopped and when you click **Refresh**. Auto-refresh is off by

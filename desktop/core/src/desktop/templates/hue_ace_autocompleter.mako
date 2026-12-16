@@ -29,7 +29,8 @@ from desktop.lib.django_util import nonce_attribute
 <%def name="hueAceAutocompleter()">
   <script type="text/html" id="hue-ace-autocompleter">
     <!-- ko if: active() && (suggestions.filtered().length !== 0 || suggestions.loading()) -->
-    <div class="hue-ace-autocompleter" data-bind="style: { top: top() + 'px', left: left() + 'px' }">
+    <div class="hue-ace-autocompleter" data-bind="style: { top: top() + 'px' }">
+      <div class="autocompleter-left-spacer" data-bind="style: { width: left() + 'px' }"></div>
       <div class="autocompleter-suggestions">
         <!-- ko if: suggestions.availableCategories().length > 1 || suggestions.loading() -->
         <div class="autocompleter-header">
@@ -51,6 +52,12 @@ from desktop.lib.django_util import nonce_attribute
               </div>
               <div class="autocompleter-suggestion-meta"><!-- ko if: popular --><i class="fa fa-star-o popular-color"></i> <!-- /ko --><span data-bind="text: meta"></span></div>
             </div>
+          </div>
+        </div>
+        ## Only the visible suggestions are rendered, this hidden one keeps the width of the longest
+        <div class="autocompleter-suggestion autocompleter-sizer" aria-hidden="true">
+          <div class="autocompleter-suggestion-value">
+            <div class="autocompleter-dot"></div> <span data-bind="text: longestSuggestion"></span> <i class="fa fa-key"></i>
           </div>
         </div>
       </div>
@@ -414,6 +421,12 @@ from desktop.lib.django_util import nonce_attribute
             return self.suggestions.filtered()[self.hoveredIndex() || self.selectedIndex()];
           }
           return null;
+        });
+
+        self.longestSuggestion = ko.pureComputed(function () {
+          return self.suggestions.filtered().reduce(function (longest, suggestion) {
+            return suggestion.value.length > longest.length ? suggestion.value : longest;
+          }, '');
         });
 
         self.suggestions.filtered.subscribe(function (newValue) {

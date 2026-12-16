@@ -34,6 +34,7 @@ import {
   compareByStartTime,
   compareByStatus,
   formatStartTime,
+  getStatusOptions,
   getVisibleJobs,
   JOBS_API_URL
 } from './utils';
@@ -47,6 +48,7 @@ const FlinkJobsPage = (): JSX.Element => {
   const isVisible = isApp('flinkjobs');
 
   const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [autoRefreshSeconds, setAutoRefreshSeconds] = useState(0);
   const [updatedAt, setUpdatedAt] = useState<Date>();
   const [jobToStop, setJobToStop] = useState<FlinkJob>();
@@ -65,7 +67,10 @@ const FlinkJobsPage = (): JSX.Element => {
     return () => clearTimeout(timeout);
   }, [isVisible, autoRefreshSeconds, loading]);
 
-  const jobs = useMemo(() => getVisibleJobs(data?.jobs ?? [], searchTerm), [data, searchTerm]);
+  const jobs = useMemo(
+    () => getVisibleJobs(data?.jobs ?? [], searchTerm, statusFilter),
+    [data, searchTerm, statusFilter]
+  );
 
   const columns: ColumnProps<FlinkJob>[] = [
     {
@@ -135,10 +140,26 @@ const FlinkJobsPage = (): JSX.Element => {
             onChange={event => setSearchTerm(event.target.value)}
             allowClear
           />
+          <label className="hue-flink-jobs__filter">
+            {t('Status')}
+            <Select
+              className="hue-flink-jobs__status-select"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              getPopupContainer={triggerNode => triggerNode.parentElement}
+              options={[
+                { value: '', label: t('All') },
+                ...getStatusOptions(data?.jobs ?? [], statusFilter).map(status => ({
+                  value: status,
+                  label: status
+                }))
+              ]}
+            />
+          </label>
           <span className="hue-flink-jobs__updated">
             {updatedAt && `${t('Updated')} ${updatedAt.toLocaleTimeString()}`}
           </span>
-          <label className="hue-flink-jobs__auto-refresh">
+          <label className="hue-flink-jobs__filter hue-flink-jobs__auto-refresh">
             {t('Auto-refresh')}
             <Select
               value={autoRefreshSeconds}
@@ -162,7 +183,7 @@ const FlinkJobsPage = (): JSX.Element => {
           sortByColumn="status"
           sortOrder="ascend"
           loading={loading && !data}
-          locale={{ emptyText: searchTerm ? t('No matching jobs') : t('No jobs') }}
+          locale={{ emptyText: searchTerm || statusFilter ? t('No matching jobs') : t('No jobs') }}
           testId="flink-jobs-table"
         />
       </div>

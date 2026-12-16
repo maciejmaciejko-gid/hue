@@ -18,22 +18,40 @@
 @import (reference) "cui/colors.less";
 @import (reference) "hue-mixins.less";
 
+@autocompleter-details-width: 300px;
+@autocompleter-details-margin: 5px;
+
 .hue-ace-autocompleter {
   position: fixed;
+  left: 0;
+  right: 0;
   .display-flex();
 
   z-index: 999;
   max-height: 250px;
   align-items: flex-start;
+  pointer-events: none; // Covers the full width of the window
+
+  > * {
+    pointer-events: auto;
+  }
+}
+
+// Places the suggestions at the cursor, shrinks when there isn't enough space on the right
+.hue-ace-autocompleter > .autocompleter-left-spacer {
+  .flex(0 1 auto);
+
+  min-width: 0;
+  pointer-events: none;
 }
 
 .autocompleter-suggestions,
 .autocompleter-details {
-  .flex(0 0 300px);
+  .flex(0 0 @autocompleter-details-width);
   .display-flex();
   .flex-direction(column);
 
-  width: 300px;
+  width: @autocompleter-details-width;
   max-height: 250px;
   overflow: hidden;
   border: 1px solid @cui-gray-300;
@@ -43,12 +61,31 @@
 }
 
 .autocompleter-suggestions {
+  .flex(0 0 auto);
+
   z-index: 1002;
+  width: max-content;
+  min-width: 300px;
+  max-width: calc(100vw - @autocompleter-details-width - @autocompleter-details-margin - 10px);
+
+  // Keeps the space of the details, otherwise the list could move while hovering the suggestions
+  &:last-child {
+    margin-right: @autocompleter-details-width + @autocompleter-details-margin;
+  }
+}
+
+.autocompleter-suggestion.autocompleter-sizer {
+  .flex(0 0 0);
+
+  height: 0;
+  padding: 0 20px 0 3px; // Space for the scrollbar of the list
+  overflow: hidden;
+  visibility: hidden;
 }
 
 .autocompleter-details {
   z-index: 1001;
-  margin-left: 5px;
+  margin-left: @autocompleter-details-margin;
 }
 
 .autocompleter-header {
@@ -124,9 +161,8 @@
 }
 
 .autocompleter-suggestion-value {
-  width: 85%;
   margin-left: 3px;
-  margin-right: 6px;
+  margin-right: 75px; // Space for .autocompleter-suggestion-meta
   overflow-x: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

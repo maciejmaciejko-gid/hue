@@ -147,7 +147,7 @@ describe('FlinkJobsPage', () => {
     });
     expect(mockGet).toHaveBeenCalledTimes(1);
 
-    fireEvent.mouseDown(screen.getByRole('combobox'));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /Auto-refresh/ }));
     fireEvent.click(screen.getByText('5 s'));
     await act(async () => {
       await jest.advanceTimersByTimeAsync(5100);
@@ -177,5 +177,29 @@ describe('FlinkJobsPage', () => {
       target: { value: 'RESTART' }
     });
     expect(getNames()).toEqual(['restarting']);
+  });
+
+  test('filters by status', async () => {
+    render(<FlinkJobsPage />);
+    await screen.findByText('failed');
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /Status/ }));
+    const options = Array.from(document.querySelectorAll('.ant-select-item-option'));
+    expect(options.map(el => el.textContent)).toEqual([
+      'All',
+      'RUNNING',
+      'FAILED',
+      'CANCELED',
+      'FINISHED',
+      'RESTARTING'
+    ]);
+
+    fireEvent.click(options[3]);
+    expect(getNames()).toEqual(['canceled']);
+
+    fireEvent.change(screen.getByPlaceholderText('Search by name or ID'), {
+      target: { value: 'running' }
+    });
+    expect(screen.getByText('No matching jobs')).toBeInTheDocument();
   });
 });

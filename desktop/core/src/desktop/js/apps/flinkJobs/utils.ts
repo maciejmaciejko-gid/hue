@@ -24,6 +24,17 @@ export const AUTO_REFRESH_SECONDS = [3, 5, 10, 30];
 // Active jobs come first regardless of their exact status
 const FINAL_STATUS_ORDER = ['FAILED', 'CANCELED', 'FINISHED'];
 
+/**
+ * The common statuses are always available, the other ones (e.g. RESTARTING) only when a job has it.
+ */
+export const getStatusOptions = (jobs: FlinkJob[], selectedStatus: string): string[] => [
+  ...new Set(
+    ['RUNNING', ...FINAL_STATUS_ORDER, ...jobs.map(({ status }) => status), selectedStatus].filter(
+      Boolean
+    )
+  )
+];
+
 const getStatusRank = ({ active, status }: FlinkJob): number =>
   active ? -1 : FINAL_STATUS_ORDER.indexOf(status);
 
@@ -36,12 +47,13 @@ export const compareByStartTime = (a: FlinkJob, b: FlinkJob): number =>
   Date.parse(a.startTime) - Date.parse(b.startTime);
 
 /**
- * Filters the jobs by name or id. The newest jobs are first, which is also the order within equal
+ * Filters the jobs by name or id and by status, an empty status means all. The newest jobs are first, which is also the order within equal
  * values when the table gets sorted, because the sorting is stable.
  */
-export const getVisibleJobs = (jobs: FlinkJob[], searchTerm: string): FlinkJob[] => {
+export const getVisibleJobs = (jobs: FlinkJob[], searchTerm: string, status = ''): FlinkJob[] => {
   const term = searchTerm.trim().toLowerCase();
   return jobs
+    .filter(job => !status || job.status === status)
     .filter(({ id, name }) => id.includes(term) || name.toLowerCase().includes(term))
     .sort((a, b) => compareByStartTime(b, a));
 };

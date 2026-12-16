@@ -171,6 +171,8 @@ suggestions for that table disappeared.
 
 ### 11. Changes not related to Flink
 
+- The autocomplete popup in the editor is as wide as its longest suggestion, up to the width of the window, instead of
+  fixed size. Long table names are no longer cut off.
 - New settings `gunicorn_max_requests` (1200 by default, the previously hardcoded value) and
   `gunicorn_max_requests_jitter` (0 by default).
 - The Docker image contains `mozilla-django-oidc`, which is needed for logging in with OIDC.
