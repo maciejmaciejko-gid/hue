@@ -78,6 +78,13 @@ const TEMPLATE = `
     <!-- /ko -->
     <!-- /ko -->
 
+    <!-- ko if: ko.unwrap(namespace)?.catalog -->
+    <span class="editor-header-title">${I18n('Catalog')}</span>
+    <span data-testid="editor--active-catalog" title="${I18n(
+      'Active catalog'
+    )}" data-bind="text: ko.unwrap(namespace).catalog"></span>
+    <!-- /ko -->
+
     <!-- ko if: availableDatabases().length > 0 && !hideDatabases-->
     <!-- ko if: window.getLastKnownConfig().has_computes && !hideLabels --><span class="editor-header-title">${I18n(
       'Database'

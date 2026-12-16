@@ -108,6 +108,8 @@ suggestions for that table disappeared.
 
 - The left panel has a catalog level above the databases. Clicking a catalog switches both the panel and the editor, and
   the next query runs in the selected catalog.
+- The selected catalog is shown above the editor, next to the database. A query always runs in this catalog, also after
+  `USE CATALOG` has been run in another tab.
 - The panel follows the statements run in the editor: `USE CATALOG a`, `USE a.b`, `CREATE CATALOG` and `DROP CATALOG`.
 - The Table Browser has a catalog selector and starts with the last selected one. Names with spaces also work in the URL.
 - Metadata, sample data and the list of functions come from the selected catalog.
@@ -189,7 +191,7 @@ options='{"url": "http://localhost:8083", "default_catalog": "default_catalog", 
 | `url`                 | no  | address of the SQL Gateway                                                                                                                                |
 | `default_catalog`     | no  | catalog set when a session starts, listed first                                                                                                           |
 | `default_database`    | no  | database set when a session starts                                                                                                                        |
-| `session_cluster_url` | yes | address of the Flink UI used for the link in the logs, the link is broken without it                                                                      |
+| `session_cluster_url` | yes | address of the Flink UI used for the link in the logs, which show `undefined` without it                                                                  |
 | `list_all_functions`  | yes | `true`: functions of all catalogs and databases, regardless of the selection in the UI; `false` (default): functions of the selected catalog and database |
 
 Setting `allow_sample_data_from_views=true` in the `[metastore]` section enables automatic samples of views. It applies to
@@ -223,10 +225,10 @@ all dialects, not just Flink.
 **Catalogs**
 
 - The editor marks `USE CATALOG a` and `USE a.b` as syntax errors, but they can be executed and work as expected.
-- Hue only switches the catalog of the session when the selection in the UI has changed since the last query. If you run
-  `USE CATALOG b` and then click the previously used catalog `a` again, the next query may run in `b`. Check the catalog
-  with `SHOW CURRENT CATALOG` before running an `INSERT`.
-- `USE CATALOG` as the first statement of a new session may be reverted by a query started right after it.
+- All the editors and browser tabs of a user share one Flink session. Running queries of different catalogs alternately
+  switches its catalog, which resets a database set with `USE` to the default one. Use `database.table` in such queries.
+- If the next query starts before the panel has followed a `USE CATALOG`, it runs in the previous catalog, the one shown
+  above the editor. This mostly concerns a script that creates a catalog and uses it right away.
 - Clicking a database in the panel doesn't run `USE`, so use `database.table` in queries.
 - When switching catalogs quickly, a late response may show the databases of the previous catalog.
 - If the SQL Gateway is temporarily unavailable, the catalogs are hidden until the panel is refreshed manually.

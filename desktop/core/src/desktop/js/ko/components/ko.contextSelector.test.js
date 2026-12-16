@@ -14,6 +14,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import * as ko from 'knockout';
+
 import { koSetup } from 'jest/koTestUtils';
 import { CONTEXT_SELECTOR_COMPONENT } from './ko.contextSelector';
 
@@ -26,5 +28,21 @@ describe('ko.contextSelector.js', () => {
     });
 
     expect(element.innerHTML).toMatchSnapshot();
+  });
+
+  it('should show the active catalog only when the namespace is a catalog', async () => {
+    const namespace = ko.observable({ id: 'default', name: 'default' });
+    const element = await setup.renderComponent(CONTEXT_SELECTOR_COMPONENT, {
+      connector: { id: 'foo' },
+      namespace
+    });
+    const getCatalog = () => element.querySelector('[data-testid="editor--active-catalog"]');
+    expect(getCatalog()).toBeNull();
+
+    namespace({ id: 'a', name: 'a', catalog: 'a' });
+    expect(getCatalog().textContent).toEqual('a');
+
+    namespace({ id: 'b', name: 'b', catalog: 'b' });
+    expect(getCatalog().textContent).toEqual('b');
   });
 });

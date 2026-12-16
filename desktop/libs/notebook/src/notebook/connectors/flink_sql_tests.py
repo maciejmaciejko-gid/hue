@@ -135,7 +135,7 @@ class TestFlinkApi(TestCase):
     client.configure_session.assert_not_called()
 
   @patch('notebook.connectors.flink_sql.FlinkSqlClient')
-  def test_execute_switches_catalog_only_when_selection_changes(self, client_mock):
+  def test_execute_switches_to_the_selected_catalog(self, client_mock):
     flink_api, client = self._api_with_results(client_mock, {'SHOW CURRENT CATALOG': [['default_catalog']]})
 
     def execute(statement, catalog):
@@ -147,16 +147,20 @@ class TestFlinkApi(TestCase):
     execute('SELECT 2', 'cat')
     client.configure_session.assert_called_once_with(self.TEST_SESSION_HANDLE, 'USE CATALOG `cat`')
 
-    # A USE in the editor isn't reset as the selection is still the same
-    execute('USE CATALOG other', 'cat')
+    # The same selection isn't checked again
     execute('SELECT 3', 'cat')
     execute('SELECT 4', None)
     assert client.configure_session.call_count == 1
 
+    # A USE may have changed the catalog for the other editors
+    execute('USE CATALOG other', 'cat')
+    execute('SELECT 5', 'cat')
+    assert client.configure_session.call_count == 2
+
     # Statements on catalogs work also when the selected one is missing
     execute("/* new */ CREATE CATALOG x WITH ('type'='generic_in_memory')", 'missing')
-    assert client.configure_session.call_count == 1
-    assert self._statements(client).count('SHOW CURRENT CATALOG') == 2
+    assert client.configure_session.call_count == 2
+    assert self._statements(client).count('SHOW CURRENT CATALOG') == 3
 
   def _autocomplete_tables(self, client_mock, views):
     def mock_execute_statement(session_handle, statement):
@@ -379,6 +383,67 @@ class TestFlinkApi(TestCase):
     assert flink_api.autocomplete(snippet={'catalog': 'b', 'database': 'gone'}, operation='functions') == {
       'functions': [{'name': 'upper'}, {'name': 'temp_fn'}, {'name': 'fn_a'}]
     }
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_statements_run_in_the_catalog_of_their_editor(self, client_mock):
+    client = client_mock.return_value
+    client.create_session.return_value = {'sessionHandle': self.TEST_SESSION_HANDLE}
+    client.info.return_value = {'version': '2.0.0'}
+    current = ['a']
+    executed = []
+
+    def configure_session(session_handle, statement):
+      current[0] = statement.replace('USE CATALOG ', '').strip('`')
+
+    def execute_statement(session_handle, statement):
+      if statement.lstrip('-x \n').startswith('USE CATALOG'):
+        current[0] = statement.split()[-1]
+      elif statement != 'SHOW CURRENT CATALOG':
+        executed.append((statement, current[0]))
+      return {'operationHandle': statement}
+
+    client.configure_session.side_effect = configure_session
+    client.execute_statement.side_effect = execute_statement
+    client.fetch_results.side_effect = lambda session, operation, token: {
+      'resultType': 'PAYLOAD', 'results': {'data': [{'fields': [current[0]]}]}
+    }
+
+    def run(statement, catalog):
+      FlinkSqlApi(self.user, interpreter=self.interpreter).execute({}, {'statement': statement, 'catalog': catalog})
+
+    run('SELECT 1', 'a')
+    run('-- x\nUSE CATALOG b', 'a')
+    run('DROP TABLE t', 'a')  # another editor, where a is still selected
+    run('SELECT 2', 'b')  # the first editor has followed the USE statement
+    run('USE other_db', 'b')
+    client.configure_session.reset_mock()
+    run('SELECT 3', 'b')
+
+    assert executed == [('SELECT 1', 'a'), ('DROP TABLE t', 'a'), ('SELECT 2', 'b'), ('USE other_db', 'b'), ('SELECT 3', 'b')]
+    client.configure_session.assert_not_called()  # would reset the database
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_close_statement_without_operation_info(self, client_mock):
+    client = client_mock.return_value
+    client.create_session.return_value = {'sessionHandle': self.TEST_SESSION_HANDLE}
+    client.info.return_value = {'version': '2.0.0'}
+    client.execute_statement.return_value = {'operationHandle': 'open'}
+    flink_api = FlinkSqlApi(self.user, interpreter=self.interpreter)
+    flink_api.execute({}, {'statement': 'SELECT 1'})
+
+    # e.g. a failed statement or a table preview
+    assert flink_api.close_statement({}, {'result': {'handle': {'guid': 'unknown'}}}) == {'status': 0}
+    assert flink_api._get_operation_info_from_user('open') == {'token': 0}
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_log_without_cluster_url(self, client_mock):
+    snippet = {'result': {'handle': {'guid': 'op'}}}
+    flink_api = FlinkSqlApi(self.user, interpreter=self.interpreter)
+    flink_api._set_operation_info_to_user('op', {'token': 0, 'job_id': 'job1'})
+    assert flink_api.get_log({}, snippet) == 'Flink UI: undefined (session_cluster_url is not configured)'
+
+    flink_api.session_cluster_url = 'http://flink:8081'
+    assert flink_api.get_log({}, snippet) == 'Flink UI: http://flink:8081/#/job/running/job1/overview'
 
   def test_catalog_statement_regex_with_many_comments(self):
     comments = '/* a */ /** b **/ -- c\n' * 2000

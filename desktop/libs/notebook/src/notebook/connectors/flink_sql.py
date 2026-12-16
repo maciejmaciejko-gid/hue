@@ -38,11 +38,13 @@ SESSION_CLUSTER_URL_PARAM = "session_cluster_url"
 DEFAULT_CATALOG_PARAM = "default_catalog"
 DEFAULT_DATABASE_PARAM = "default_database"
 LIST_ALL_FUNCTIONS_PARAM = "list_all_functions"
+# The block comment pattern can't match past its end, otherwise many leading comments cause exponential backtracking
+LEADING_COMMENTS = r'^(?:\s|--[^\n]*\n|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*'
 # Statements that have to work also when the catalog selected in the UI doesn't exist (anymore)
 CATALOG_STATEMENT_REGEX = re.compile(
-  # The block comment pattern can't match past its end, otherwise many leading comments cause exponential backtracking
-  r'^(?:\s|--[^\n]*\n|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*(?:(?:CREATE|DROP|ALTER|USE|SHOW|DESCRIBE|DESC)\s+(?:CREATE\s+)?CATALOGS?|SET|RESET)\b',
+  LEADING_COMMENTS + r'(?:(?:CREATE|DROP|ALTER|USE|SHOW|DESCRIBE|DESC)\s+(?:CREATE\s+)?CATALOGS?|SET|RESET)\b',
   re.IGNORECASE)
+USE_STATEMENT_REGEX = re.compile(LEADING_COMMENTS + r'USE\b', re.IGNORECASE)
 
 
 def query_error_handler(func):
@@ -177,7 +179,8 @@ class FlinkSqlApi(Api):
 
     if self.user.profile.data.get(operation_token_key):
       json_data = self.user.profile.data
-      json_data[operation_token_key].pop(operation_handle)
+      # Already removed for a failed statement and never added for the sample data
+      json_data[operation_token_key].pop(operation_handle, None)
       self.user.profile.json_data = json.dumps(json_data)
 
     self.user.profile.save()
@@ -221,6 +224,10 @@ class FlinkSqlApi(Api):
     if not CATALOG_STATEMENT_REGEX.match(statement):
       self._apply_selected_catalog(session, get_catalog(snippet))
 
+    if USE_STATEMENT_REGEX.match(statement) and session.pop('selected_catalog', None):
+      # The session is shared by all the editors of the user, so the next statement has to check the current catalog
+      self._set_session_info_to_user(session)
+
     # TODO: Operations such as add, alter, create, drop, use, load, unload can be executed using simple path via
     # /sessions/:session_handle/configure-session
     operation_handle = self.db.execute_statement(session_handle=session_handle, statement=statement)
@@ -232,8 +239,8 @@ class FlinkSqlApi(Api):
     }
 
   def _apply_selected_catalog(self, session, catalog):
-    # Switches the session to the catalog selected in the UI, but only when the selection has changed since the last
-    # execution. This way a catalog or database set with a USE statement in the editor isn't reset.
+    # Switches the session to the catalog selected in the UI, unless it's already the current one. This way a database
+    # set with a USE statement in the editor isn't reset.
     if not catalog or session.get('selected_catalog') == catalog:
       return
 
@@ -477,6 +484,8 @@ class FlinkSqlApi(Api):
     if not info or not info.get('job_id'):
       return "-"
     else:
+      if not self.session_cluster_url:
+        return "Flink UI: undefined (session_cluster_url is not configured)"
       flink_ui_line = f"Flink UI: {self.session_cluster_url}/#/job/running/{info.get('job_id')}/overview"
       return flink_ui_line
 
