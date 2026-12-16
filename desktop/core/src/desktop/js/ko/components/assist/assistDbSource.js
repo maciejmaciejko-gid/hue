@@ -181,11 +181,14 @@ class AssistDbSource {
   }
 
   /**
-   * Follows a change of the current catalog made with a statement in the editor
+   * Follows a change of the current catalog or database made with a statement in the editor
    */
   followCatalogChange({ type, catalog, database }) {
+    // "USE db" is for the current catalog
     const findCatalog = () =>
-      this.namespaces().find(assistNamespace => assistNamespace.namespace.catalog === catalog);
+      catalog
+        ? this.namespaces().find(assistNamespace => assistNamespace.namespace.catalog === catalog)
+        : this.selectedNamespace();
 
     const select = () => {
       const assistNamespace = findCatalog();
@@ -196,7 +199,7 @@ class AssistDbSource {
         this.selectNamespace(assistNamespace);
       }
       if (database) {
-        assistNamespace.whenLoaded(() => assistNamespace.setDatabase(database));
+        assistNamespace.whenLoaded(() => assistNamespace.setCurrentDatabase(database));
       }
     };
 

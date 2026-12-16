@@ -222,10 +222,10 @@ class FlinkSqlApi(Api):
     statement = snippet['statement'].strip().rstrip(';')
 
     if not CATALOG_STATEMENT_REGEX.match(statement):
-      self._apply_selected_catalog(session, get_catalog(snippet))
+      self._apply_selected_database(session, get_catalog(snippet), snippet.get('database'))
 
-    if USE_STATEMENT_REGEX.match(statement) and session.pop('selected_catalog', None):
-      # The session is shared by all the editors of the user, so the next statement has to check the current catalog
+    if USE_STATEMENT_REGEX.match(statement) and session.pop('selected_database', None):
+      # The session is shared by all the editors of the user, so the next statement has to set the catalog and database
       self._set_session_info_to_user(session)
 
     # TODO: Operations such as add, alter, create, drop, use, load, unload can be executed using simple path via
@@ -238,16 +238,24 @@ class FlinkSqlApi(Api):
       'guid': operation_handle['operationHandle'],
     }
 
-  def _apply_selected_catalog(self, session, catalog):
-    # Switches the session to the catalog selected in the UI, unless it's already the current one. This way a database
-    # set with a USE statement in the editor isn't reset.
-    if not catalog or session.get('selected_catalog') == catalog:
+  def _apply_selected_database(self, session, catalog, database):
+    # Switches the session to the catalog and database selected in the UI, unless they're already the current ones
+    if not catalog or session.get('selected_database') == [catalog, database]:
       return
 
-    if self._show_current_catalog(session) != catalog:
+    selected = [catalog, database]
+    if database:
+      try:
+        self._use_database(session, catalog, database)
+      except Exception as e:
+        # The selected database might not exist anymore, it's tried again for the next statement
+        LOG.warning('Could not use the database %s: %s' % (quote_path(catalog, database), e))
+        database = selected = None
+
+    if not database and self._show_current_catalog(session) != catalog:
       self._use_catalog(session, catalog)
 
-    session['selected_catalog'] = catalog
+    session['selected_database'] = selected
     self._set_session_info_to_user(session)
 
   def _show_current_catalog(self, session):
@@ -360,6 +368,10 @@ class FlinkSqlApi(Api):
       response['function'] = self._show_function(database)
     elif operation == 'describe_functions':
       response['functions'] = self._describe_functions(database, catalog, function_database)
+    elif operation == 'user_functions':
+      response['functions'] = self._list_user_functions(catalog, database)
+    elif operation == 'describe_user_functions':
+      response['functions'] = self._describe_user_functions(catalog, database)
     elif database is None:
       response['databases'] = self._show_databases(catalog)
     elif table is None:
@@ -683,14 +695,21 @@ class FlinkSqlApi(Api):
 
   def _describe_functions(self, database, catalog=None, catalog_database=None):
     functions = self._show_functions(database, catalog, catalog_database)
+    return self._describe_all([function['name'] for function in functions])
+
+  def _describe_user_functions(self, catalog, database):
+    names = {quote_path(catalog, database, f['name']): f['name'] for f in self._list_user_functions(catalog, database)}
+    return [{**function, 'name': names[function['name']]} for function in self._describe_all(names)]
+
+  def _describe_all(self, function_names):
     session = self._get_session()
     result = []
-    for function in functions:
+    for name in function_names:
       try:
-        result.append(self._describe_function(session, function['name'], close=True))
+        result.append(self._describe_function(session, name, close=True))
       except Exception as e:
         # One broken function, e.g. with a missing jar, should not hide the signatures of the others
-        LOG.warning('Could not describe the function %s: %s' % (function['name'], e))
+        LOG.warning('Could not describe the function %s: %s' % (name, e))
     return result
 
   def _describe_function(self, session, function_name, close=False):
@@ -731,11 +750,7 @@ class FlinkSqlApi(Api):
     self.db.configure_session(session['id'], "USE CATALOG %s" % quote_path(catalog))
 
   def _use_database(self, session, catalog, database):
-    if catalog:
-      self.db.configure_session(session['id'], "USE `%(catalog)s`.`%(database)s`" % {'catalog': catalog,
-                                                                                     'database': database})
-    else:
-      self.db.configure_session(session['id'], "USE `%(database)s`" % {'database': database})
+    self.db.configure_session(session['id'], 'USE %s' % quote_path(catalog, database))
 
 
 class FlinkSqlClient:

@@ -35,7 +35,7 @@ import {
   getActiveUdfScope,
   getUdfScopeKey
 } from 'sql/reference/udfScope';
-import { getShortSignature } from 'sql/reference/udfSignature';
+import { formatSignature, getShortSignature } from 'sql/reference/udfSignature';
 import huePubSub from 'utils/huePubSub';
 import I18n from 'utils/i18n';
 import { getFromLocalStorage, setInLocalStorage } from 'utils/storageUtils';
@@ -113,7 +113,7 @@ const TEMPLATE = `
               <!-- ko hueSpinner: { spin: !loaded(), center: true, size: 'large' } --><!-- /ko -->
               <!-- ko if: loaded -->
               <div class="assist-panel-close"><button class="close" data-bind="click: function() { $parent.selectedFunction(null); }">&times;</button></div>
-              <div class="assist-function-signature blue" data-bind="draggableText: { text: draggable, meta: { type: 'function' } }, text: signature, event: { 'dblclick': function () { huePubSub.publish('editor.insert.at.cursor', { text: draggable }); } }"></div>
+              <div class="assist-function-signature blue" data-bind="draggableText: { text: draggable, meta: { type: 'function' } }, text: formattedSignature, event: { 'dblclick': function () { huePubSub.publish('editor.insert.at.cursor', { text: draggable }); } }"></div>
               <!-- ko if: description -->
               <div data-bind="html: descriptionMatch"></div>
               <!-- /ko -->
@@ -330,6 +330,7 @@ class ConnectorUdfCategories {
             draggable: fn.draggable,
             signature,
             shortSignature,
+            formattedSignature: ko.pureComputed(() => formatSignature(signature())),
             signatureMatch: ko.pureComputed(() =>
               highlightSignature(shortSignature(), (this.query() || '').toLowerCase())
             ),

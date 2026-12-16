@@ -69,6 +69,7 @@ export const LOCATION_TYPES = {
 const APPEND_BACKTICK_SUGGESTIONS = [
   'suggestColumns',
   'suggestCommonTableExpressions',
+  'suggestDatabaseFunctions',
   'suggestDatabases',
   'suggestTables'
 ];

@@ -46,6 +46,7 @@ from metadata.conf import get_catalog_url, get_optimizer_url, has_catalog, has_o
 from metastore.conf import FORCE_HS2_METADATA
 from metastore.forms import DbForm, LoadDataForm
 from metastore.settings import DJANGO_APPS
+from notebook.conf import get_ordered_interpreters
 from notebook.connectors.base import Notebook, QueryError
 from notebook.models import make_notebook
 
@@ -312,6 +313,25 @@ def describe_table(request, database, table):
   app_name = get_app_name(request)
   cluster = _find_cluster(request)
   source_type = request.POST.get('source_type', request.GET.get('connector_id', request.GET.get('source_type', 'hive')))
+  is_html = request.POST.get("format", "html") != "json"
+
+  if is_html and not _is_hive_server_source(request.user, source_type):
+    # The page loads the table via the notebook API, there is no HiveServer2 to get it from
+    return render("metastore.mako", request, {
+      'apps': _get_apps(request.user, ''),
+      'breadcrumbs': [],
+      'table': None,
+      'partitions': None,
+      'database': database,
+      'has_write_access': has_write_access(request.user),
+      'is_optimizer_enabled': has_optimizer(),
+      'is_navigator_enabled': has_catalog(request.user),
+      'optimizer_url': get_optimizer_url(),
+      'navigator_url': get_catalog_url(),
+      'is_embeddable': request.GET.get('is_embeddable', False),
+      'source_type': source_type,
+    })
+
   db = _get_db(user=request.user, source_type=source_type, cluster=cluster)
 
   try:
@@ -320,7 +340,7 @@ def describe_table(request, database, table):
     LOG.exception("Describe table error")
     raise PopupException(_("DB Error"), detail=e.message if hasattr(e, 'message') and e.message else e)
 
-  if request.POST.get("format", "html") == "json":
+  if not is_html:
     return JsonResponse({
         'status': 0,
         'name': table.name,
@@ -775,6 +795,14 @@ def _find_cluster(request):
   namespace_id = request.GET.get('namespace')
   cluster = find_compute(cluster=cluster, user=request.user, namespace_id=namespace_id, dialect=source_type)
   return cluster
+
+
+def _is_hive_server_source(user, source_type):
+  """False only for the interpreters known to use another interface, e.g. flink or sqlalchemy."""
+  for interpreter in get_ordered_interpreters(user):
+    if str(interpreter['type']) == source_type:
+      return interpreter.get('interface') in ('hiveserver2', 'hms')
+  return True
 
 
 def _get_servername(db):

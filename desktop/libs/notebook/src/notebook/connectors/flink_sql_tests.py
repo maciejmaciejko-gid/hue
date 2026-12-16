@@ -379,6 +379,14 @@ class TestFlinkApi(TestCase):
     assert [function['name'] for function in described] == names
     assert all(function['signature'] for function in described)
 
+    # Only the functions of the given database, called with e.g. "default.fn_b()"
+    assert flink_api.autocomplete(snippet={'catalog': 'b'}, database='default', operation='user_functions') == {
+      'functions': [{'name': 'temp_fn'}, {'name': 'fn_b'}]
+    }
+    assert flink_api.autocomplete(snippet={'catalog': 'b'}, database='default', operation='describe_user_functions') == {
+      'functions': [{'name': 'fn_b', 'signature': 'b.default.fn_b(x)'}]
+    }
+
     # The database doesn't exist (anymore)
     assert flink_api.autocomplete(snippet={'catalog': 'b', 'database': 'gone'}, operation='functions') == {
       'functions': [{'name': 'upper'}, {'name': 'temp_fn'}, {'name': 'fn_a'}]
@@ -421,6 +429,37 @@ class TestFlinkApi(TestCase):
 
     assert executed == [('SELECT 1', 'a'), ('DROP TABLE t', 'a'), ('SELECT 2', 'b'), ('USE other_db', 'b'), ('SELECT 3', 'b')]
     client.configure_session.assert_not_called()  # would reset the database
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_statements_run_in_the_selected_database(self, client_mock):
+    client = client_mock.return_value
+    client.create_session.return_value = {'sessionHandle': self.TEST_SESSION_HANDLE}
+    client.info.return_value = {'version': '2.0.0'}
+    client.execute_statement.side_effect = lambda session_handle, statement: {'operationHandle': statement}
+    client.fetch_results.return_value = {'resultType': 'PAYLOAD', 'results': {'data': [{'fields': ['a']}]}}
+
+    def configure_session(session_handle, statement):
+      if 'gone' in statement:
+        raise Exception('A database with name [gone] does not exist')
+
+    client.configure_session.side_effect = configure_session
+    flink_api = FlinkSqlApi(self.user, interpreter=self.interpreter)
+    flink_api.create_session()
+
+    def run(statement, database):
+      client.configure_session.reset_mock()
+      flink_api.execute({}, {'statement': statement, 'catalog': 'a', 'database': database})
+      return [call[0][1] for call in client.configure_session.call_args_list]
+
+    assert run('SELECT 1', 'x') == ['USE `a`.`x`']
+    assert run('SELECT 1', 'x') == []
+    assert run('SELECT 1', 'y.z') == ['USE `a`.`y.z`']
+    assert run('USE x', 'y.z') == []
+    assert run('SELECT 1', 'x') == ['USE `a`.`x`']
+    # The statement is executed and the database is tried again
+    assert run('SELECT 1', 'gone') == ['USE `a`.`gone`']
+    assert run('SELECT 1', 'gone') == ['USE `a`.`gone`']
+    assert run('SHOW CATALOGS', 'x') == []
 
   @patch('notebook.connectors.flink_sql.FlinkSqlClient')
   def test_close_statement_without_operation_info(self, client_mock):

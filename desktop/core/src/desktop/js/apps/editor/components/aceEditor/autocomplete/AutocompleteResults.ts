@@ -64,9 +64,11 @@ import { findBrowserConnector, getLastKnownConfig, getRootFilePath } from 'confi
 import {
   findUdf,
   getArgumentDetailsForUdf,
+  getDatabaseUdfs,
   getUdfsWithReturnTypes,
   getReturnTypesForUdf
 } from 'sql/reference/sqlUdfRepository';
+import { getDatabaseUdfScope } from 'sql/reference/databaseUdfScope';
 import { getUdfScope, UdfScope } from 'sql/reference/udfScope';
 import I18n from 'utils/i18n';
 import equalIgnoreCase from 'utils/string/equalIgnoreCase';
@@ -244,6 +246,7 @@ class AutocompleteResults {
       const databasesPromise = this.loadDatabases();
       trackPromise(this.handleColRefKeywords(colRefPromise));
       trackPromise(this.handleFunctions(colRefPromise));
+      trackPromise(this.handleDatabaseFunctions(databasesPromise));
       trackPromise(this.handleDatabases(databasesPromise));
       const tablesPromise = trackPromise(this.handleTables(databasesPromise));
       const columnsPromise = trackPromise(this.handleColumns(colRefPromise, tablesPromise));
@@ -620,6 +623,48 @@ class AutocompleteResults {
       } catch {}
     }
 
+    return suggestions;
+  }
+
+  // Functions after the name of a database, e.g. "SELECT db.|"
+  async handleDatabaseFunctions(
+    databasesPromise: Promise<DataCatalogEntry[]>
+  ): Promise<Suggestion[]> {
+    const { suggestColumns, suggestDatabaseFunctions } = this.parseResult;
+    const suggestion = suggestDatabaseFunctions || suggestColumns;
+    if (this.dialect() !== FLINK_DIALECT || !suggestion?.identifierChain?.length) {
+      return [];
+    }
+
+    const scope = getDatabaseUdfScope(
+      this.parseResult,
+      (await databasesPromise).map(dbEntry => dbEntry.name),
+      this.executor.namespace()?.catalog
+    );
+    if (!scope) {
+      return [];
+    }
+
+    const suggestions: Suggestion[] = [];
+    try {
+      for (const udf of await getDatabaseUdfs(this.executor.connector(), scope)) {
+        const name = await sqlUtils.backTickIfNeeded(
+          this.executor.connector(),
+          udf.name,
+          this.sqlReferenceProvider,
+          suggestion.appendBacktick,
+          true
+        );
+        suggestions.push({
+          category: Category.UDF,
+          value: name + '()',
+          filterValue: udf.name,
+          meta: udf.returnTypes.join('|'),
+          popular: false,
+          details: udf
+        });
+      }
+    } catch {}
     return suggestions;
   }
 

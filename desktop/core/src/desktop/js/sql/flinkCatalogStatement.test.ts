@@ -41,14 +41,17 @@ describe('flinkCatalogStatement.ts', () => {
     });
   });
 
+  it('should find the database of USE statements', () => {
+    expect(getFlinkCatalogChange('USE db')).toEqual({ type: 'use', database: 'db' });
+    expect(getFlinkCatalogChange('-- a\nuse `my.db`;')).toEqual({ type: 'use', database: 'my.db' });
+  });
+
   it('should find statements that create or drop catalogs', () => {
     expect(getFlinkCatalogChange("CREATE CATALOG abc WITH ('type'='x')")).toEqual({ type: 'ddl' });
     expect(getFlinkCatalogChange('drop catalog if exists abc')).toEqual({ type: 'ddl' });
   });
 
   it('should ignore other statements', () => {
-    expect(getFlinkCatalogChange('USE db')).toBeUndefined();
-    expect(getFlinkCatalogChange('USE `my.db`')).toBeUndefined();
     expect(getFlinkCatalogChange('SHOW CATALOGS')).toBeUndefined();
     expect(getFlinkCatalogChange("SELECT 'USE CATALOG abc'")).toBeUndefined();
   });

@@ -22,6 +22,7 @@ import snarkdown from 'snarkdown';
 import AceAutocompleteWrapper from 'apps/notebook/aceAutocompleteWrapper';
 import apiHelper from 'api/apiHelper';
 import dataCatalog from 'catalog/dataCatalog';
+import { getFlinkCatalogChange } from 'sql/flinkCatalogStatement';
 import { getUdfScope, setActiveUdfScope } from 'sql/reference/udfScope';
 import deXSS from 'utils/html/deXSS';
 import hueAnalytics from 'utils/hueAnalytics';
@@ -486,6 +487,16 @@ class Snippet {
       }
     };
 
+    // Shows the database set with "USE db" (Flink). It's set here and not by the assist panel as the next statement of the
+    // script, which runs in the selected database, could be executed before the panel has been updated.
+    self.followUseStatement = statement => {
+      const activeCatalog = self.namespace()?.catalog;
+      const change = activeCatalog && statement && getFlinkCatalogChange(statement);
+      if (change?.database && (!change.catalog || change.catalog === activeCatalog)) {
+        self.database(change.database);
+      }
+    };
+
     let ignoreNextAssistDatabaseUpdate = false;
     self.handleAssistSelection = function (entry) {
       if (ignoreNextAssistDatabaseUpdate) {
@@ -582,11 +593,25 @@ class Snippet {
       }
     });
 
+    let lastPrecedingDatabase;
     huePubSub.subscribe(
       ACTIVE_STATEMENT_CHANGED_EVENT,
       statementDetails => {
         if (self.ace() && self.ace().container.id === statementDetails.id) {
-          for (let i = statementDetails.precedingStatements.length - 1; i >= 0; i--) {
+          const precedingDatabase = statementDetails.precedingStatements
+            .map(statement => statement.database)
+            .filter(Boolean)
+            .pop();
+          // With catalogs (Flink) a USE statement in the script is only applied once, otherwise it wouldn't be possible to
+          // select another database in the UI
+          const alreadyApplied =
+            self.namespace()?.catalog && precedingDatabase === lastPrecedingDatabase;
+          lastPrecedingDatabase = precedingDatabase;
+          for (
+            let i = alreadyApplied ? -1 : statementDetails.precedingStatements.length - 1;
+            i >= 0;
+            i--
+          ) {
             if (statementDetails.precedingStatements[i].database) {
               self.availableDatabases().some(availableDatabase => {
                 if (
@@ -2422,6 +2447,7 @@ class Snippet {
                     self.fetchResult(100);
                   }
                   self.progress(100);
+                  self.followUseStatement(executedStatement);
                   huePubSub.publish(ASSIST_STATEMENT_EXECUTED_EVENT, {
                     connector: self.connector(),
                     statement: executedStatement

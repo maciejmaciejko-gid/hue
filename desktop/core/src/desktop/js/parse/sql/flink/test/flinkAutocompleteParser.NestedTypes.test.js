@@ -99,6 +99,20 @@ describe('flinkAutocompleteParser.js nested types (ROW, ARRAY, MAP, MULTISET)', 
   });
 
   describe('element access', () => {
+    it.each([
+      ['SELECT udf.', [{ name: 'udf' }]],
+      ['SELECT cat.udf.', [{ name: 'cat' }, { name: 'udf' }]]
+    ])('should suggest the functions of a database for "%s|"', (beforeCursor, identifierChain) => {
+      assertAutoComplete({
+        beforeCursor,
+        afterCursor: '',
+        expectedResult: {
+          lowerCase: false,
+          suggestDatabaseFunctions: { identifierChain }
+        }
+      });
+    });
+
     it('should suggest columns for "SELECT arr[|] FROM db.tbl"', () => {
       assertAutoComplete({
         beforeCursor: 'SELECT arr[',

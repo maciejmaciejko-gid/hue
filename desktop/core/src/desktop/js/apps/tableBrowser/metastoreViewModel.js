@@ -27,6 +27,15 @@ import { getFromLocalStorage, withLocalStorage } from 'utils/storageUtils';
 import waitForRendered from 'utils/timing/waitForRendered';
 import changeURL from 'utils/url/changeURL';
 
+// The names of databases and tables can contain any character in Flink, e.g. a space
+const decodePathPart = part => {
+  try {
+    return decodeURIComponent(part);
+  } catch (err) {
+    return part; // E.g. a "%" that isn't encoded
+  }
+};
+
 class MetastoreViewModel {
   /**
    * @param {Object} options
@@ -357,7 +366,7 @@ class MetastoreViewModel {
     const path = window.location.pathname.startsWith(window.HUE_BASE_URL)
       ? window.location.pathname.substr(window.HUE_BASE_URL.length)
       : window.location.pathname.substr(4) || '/metastore/tables';
-    const pathParts = path.split('/');
+    const pathParts = path.split('/').map(decodePathPart);
     if (pathParts[0] === '') {
       pathParts.shift();
     }

@@ -108,10 +108,13 @@ suggestions for that table disappeared.
 
 - The left panel has a catalog level above the databases. Clicking a catalog switches both the panel and the editor, and
   the next query runs in the selected catalog.
-- The selected catalog is shown above the editor, next to the database. A query always runs in this catalog, also after
-  `USE CATALOG` has been run in another tab.
-- The panel follows the statements run in the editor: `USE CATALOG a`, `USE a.b`, `CREATE CATALOG` and `DROP CATALOG`.
+- The selected catalog and database are shown above the editor. A query always runs in this catalog and database, also
+  after `USE` has been run in another tab.
+- The database can be selected in the panel or above the editor, there is no need to run `USE`.
+- The panel follows the statements run in the editor: `USE CATALOG a`, `USE a.b`, `USE b`, `CREATE CATALOG` and
+  `DROP CATALOG`.
 - The Table Browser has a catalog selector and starts with the last selected one. Names with spaces also work in the URL.
+  The page of a table can be opened directly, e.g. from the preview or with F5, HiveServer2 isn't needed.
 - Metadata, sample data and the list of functions come from the selected catalog.
 
 **Use case:** browse the tables of Hive, JDBC and Kafka catalogs in one window without running `USE CATALOG` by hand.
@@ -149,6 +152,8 @@ suggestions for that table disappeared.
   own signature.
 - The list shows the name and at most 30 characters of the arguments, and an overloaded function is listed once. Clicking
   it shows all the variants with their full arguments.
+- Arguments with a `ROW` type are formatted with one line per field, like the types in the table preview.
+- Typing `database.` or `catalog.database.` suggests the user functions of that database of the selected catalog.
 - Functions named like a keyword work, e.g. `LIKE`, `COALESCE` and `JSON_VALUE`. Fetching their signatures failed in
   4.12.0.
 - The list and autocomplete use the catalog and database selected in the UI. User functions from outside the current
@@ -227,18 +232,16 @@ all dialects, not just Flink.
 **Catalogs**
 
 - The editor marks `USE CATALOG a` and `USE a.b` as syntax errors, but they can be executed and work as expected.
-- All the editors and browser tabs of a user share one Flink session. Running queries of different catalogs alternately
-  switches its catalog, which resets a database set with `USE` to the default one. Use `database.table` in such queries.
+- All the editors and browser tabs of a user share one Flink session, which is switched to the catalog and database of
+  the editor before each query.
 - If the next query starts before the panel has followed a `USE CATALOG`, it runs in the previous catalog, the one shown
   above the editor. This mostly concerns a script that creates a catalog and uses it right away.
-- Clicking a database in the panel doesn't run `USE`, so use `database.table` in queries.
 - When switching catalogs quickly, a late response may show the databases of the previous catalog.
 - If the SQL Gateway is temporarily unavailable, the catalogs are hidden until the panel is refreshed manually.
 - After `CREATE TABLE catalog.database.table` the list of tables has to be refreshed manually.
 
 **Table Browser**
 
-- Reloading the page of a table or view (F5) ends with a Hive connection error.
 - The "View SQL" tab doesn't show the query of Flink views. Use `SHOW CREATE VIEW` to get it.
 
 ## Tests

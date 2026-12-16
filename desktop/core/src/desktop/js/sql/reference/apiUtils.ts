@@ -33,6 +33,8 @@ export interface ApiUdf {
 const FUNCTION_OPERATION = 'function';
 const FUNCTIONS_OPERATION = 'functions';
 const DESCRIBE_FUNCTIONS_OPERATION = 'describe_functions';
+const USER_FUNCTIONS_OPERATION = 'user_functions';
+const DESCRIBE_USER_FUNCTIONS_OPERATION = 'describe_user_functions';
 const DEFAULT_DESCRIPTION = I18n('No description available.');
 const DEFAULT_RETURN_TYPES = ['T'];
 const DEFAULT_ARGUMENTS = [[{ type: 'T', multiple: true }]];
@@ -182,6 +184,29 @@ export const fetchDescribedUdfs = async (
 
   try {
     const response = await post<{ functions?: ApiUdf[] }>(createUrl(), data, { silenceErrors });
+    return response?.functions || [];
+  } catch {}
+  return [];
+};
+
+/**
+ * Fetches the user functions created in the given database, without the system functions, only supported for Flink.
+ */
+export const fetchDatabaseUdfs = async (
+  connector: Connector,
+  scope: UdfScope,
+  describe = false
+): Promise<ApiUdf[]> => {
+  const data = createRequestData(
+    connector,
+    describe ? DESCRIBE_USER_FUNCTIONS_OPERATION : USER_FUNCTIONS_OPERATION,
+    scope
+  );
+
+  try {
+    const response = await post<{ functions?: ApiUdf[] }>(createUrl(scope.database), data, {
+      silenceErrors: true
+    });
     return response?.functions || [];
   } catch {}
   return [];

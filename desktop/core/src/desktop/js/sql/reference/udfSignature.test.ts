@@ -14,7 +14,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { getShortSignature } from './udfSignature';
+import { formatSignature, getShortSignature } from './udfSignature';
 
 describe('udfSignature.ts', () => {
   it.each([
@@ -28,4 +28,39 @@ describe('udfSignature.ts', () => {
   ])('should shorten "%s"', (signature, expected) => {
     expect(getShortSignature(signature)).toEqual(expected);
   });
+
+  it('should put the arguments and the fields of rows on their own lines', () => {
+    expect(
+      formatSignature(
+        'c.udf.fn(arg0 STRING)\nc.udf.fn(arg0 ROW<`id,(` BIGINT, `amount` DECIMAL(10, 2), `geo` ROW<`pos` MAP<STRING, INT>>>, arg1 STRING)'
+      )
+    ).toEqual(
+      [
+        'c.udf.fn(arg0 STRING)',
+        'c.udf.fn(',
+        '  arg0 ROW<',
+        '    `id,(` BIGINT,',
+        '    `amount` DECIMAL(10, 2),',
+        '    `geo` ROW<',
+        '      `pos` MAP<STRING, INT>',
+        '    >',
+        '  >,',
+        '  arg1 STRING',
+        ')'
+      ].join('\n')
+    );
+  });
+
+  it('should format named arguments', () => {
+    expect(formatSignature('fn(r => ROW<`a` INT>, mode => STRING)')).toEqual(
+      'fn(\n  r => ROW<\n    `a` INT\n  >,\n  mode => STRING\n)'
+    );
+  });
+
+  it.each(['f()', 'a = b', 'f(<STRING>...)\nf(DECIMAL(1, 2), MAP<STRING, INT>)', 'f(ROW<'])(
+    'should not change "%s"',
+    signature => {
+      expect(formatSignature(signature)).toEqual(signature);
+    }
+  );
 });

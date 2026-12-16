@@ -26,6 +26,7 @@ from builtins import object
 from unittest.mock import Mock, patch
 
 import pytest
+from django.http import HttpResponse
 from django.urls import reverse
 from django.utils.encoding import smart_str
 
@@ -99,6 +100,39 @@ class TestApi():
     assert data['status'] == 0
     assert data['table_names'] == ['customer', 'opportunities']
     assert data['tables'] == [{'name': 'customer'}, {'name': 'opportunities'}]
+
+  @pytest.mark.parametrize('table', ['customer', 'customer.v1', 'customer orders'])
+  def test_describe_table_page_without_hive_server(self, table):
+    grant_access("test", "default", "metastore")
+    with (
+      patch('beeswax.server.dbms.get') as get,
+      patch('metastore.views.get_ordered_interpreters') as get_interpreters,
+      patch('metastore.views.render') as render,
+    ):
+      get_interpreters.return_value = [{'type': 'flink', 'interface': 'flink'}]
+      render.return_value = HttpResponse('the page')
+
+      url = '/metastore/table/sfdc/%s?connector_id=flink&is_embeddable=true' % urllib.parse.quote(table)
+      response = self.client.get(url)
+
+      get.assert_not_called()
+
+    assert response.status_code == 200
+    assert response.content == b'the page'
+    assert render.call_args[0][0] == 'metastore.mako'
+    assert render.call_args[0][2]['source_type'] == 'flink'
+
+  def test_describe_table_page_with_hive_server(self):
+    grant_access("test", "default", "metastore")
+    with patch('beeswax.server.dbms.get') as get, patch('metastore.views.get_ordered_interpreters') as get_interpreters:
+      get_interpreters.return_value = [{'type': 'hive', 'interface': 'hiveserver2'}]
+      get.return_value.get_table.side_effect = Exception('Hive is down')
+
+      response = self.client.get('/metastore/table/sfdc/customer?connector_id=hive&is_embeddable=true')
+
+      get.return_value.get_table.assert_called_once_with('sfdc', 'customer')
+
+    assert b'Hive is down' in response.content
 
   def test_show_tables_hs2(self):
     grant_access("test", "default", "metastore")

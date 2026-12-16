@@ -26,7 +26,14 @@ import { matchesType } from './typeUtils';
 import I18n from 'utils/i18n';
 import huePubSub from 'utils/huePubSub';
 import { clearUdfCache, getCachedUdfCategories, setCachedUdfCategories } from './apiCache';
-import { ApiUdf, fetchDescribe, fetchDescribedUdfs, fetchUdfs } from './apiUtils';
+import {
+  adaptApiFunctions,
+  ApiUdf,
+  fetchDatabaseUdfs,
+  fetchDescribe,
+  fetchDescribedUdfs,
+  fetchUdfs
+} from './apiUtils';
 import { getUdfScopeKey, UdfScope } from './udfScope';
 
 export const CLEAR_UDF_CACHE_EVENT = 'hue.clear.udf.cache';
@@ -39,6 +46,7 @@ const IGNORED_UDF_REGEX = /^[!=$%&*+-/<>^|~]+$/;
 const DESCRIBED_UDFS_CACHE_KEY = 'HUE_DESCRIBED_UDFS';
 
 const mergedUdfPromises: { [attr: string]: Promise<UdfCategory[]> } = {};
+const databaseUdfPromises: { [attr: string]: Promise<UdfDetails[]> } = {};
 
 // The UDFs are cached per database and, when the connector has catalogs, per scope
 const getCacheKey = (database?: string, scope?: UdfScope): string | undefined =>
@@ -183,6 +191,34 @@ export const describeAllUdfs = async (
     }
   }
   return categories;
+};
+
+/**
+ * Returns the UDFs created in the given database, for a name like "db.fn()". The signatures take longer to fetch, so
+ * they are added to the returned UDFs later on.
+ */
+export const getDatabaseUdfs = (connector: Connector, scope: UdfScope): Promise<UdfDetails[]> => {
+  const key = getMergedUdfKey(connector, getUdfScopeKey(scope));
+  if (!databaseUdfPromises[key]) {
+    databaseUdfPromises[key] = fetchDatabaseUdfs(connector, scope).then(apiUdfs => {
+      const udfs = adaptApiFunctions(apiUdfs);
+      if (udfs.length) {
+        fetchDatabaseUdfs(connector, scope, true).then(describedUdfs =>
+          describedUdfs.forEach(describedUdf => {
+            const udf = udfs.find(udf => udf.name === describedUdf.name);
+            if (udf) {
+              applyDescription(udf, describedUdf);
+            }
+          })
+        );
+      } else {
+        // It could also be a failed request, or the first UDF is about to be created
+        delete databaseUdfPromises[key];
+      }
+      return udfs;
+    });
+  }
+  return databaseUdfPromises[key];
 };
 
 export const findUdf = async (
@@ -345,10 +381,12 @@ huePubSub.subscribe(
   CLEAR_UDF_CACHE_EVENT,
   async (details: { connector: Connector; callback: () => void }) => {
     await clearUdfCache(details.connector);
-    Object.keys(mergedUdfPromises).forEach(key => {
-      if (key === details.connector.id || key.startsWith(details.connector.id + '_')) {
-        delete mergedUdfPromises[key];
-      }
+    [mergedUdfPromises, databaseUdfPromises].forEach(promises => {
+      Object.keys(promises).forEach(key => {
+        if (key === details.connector.id || key.startsWith(details.connector.id + '_')) {
+          delete promises[key];
+        }
+      });
     });
     if (details.callback) {
       details.callback();

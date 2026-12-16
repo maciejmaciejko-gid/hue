@@ -318,6 +318,27 @@ class AssistDbNamespace {
     }
   }
 
+  /**
+   * Selects a database set with a statement in the editor, it could have been created after the databases were loaded
+   */
+  setCurrentDatabase(databaseName) {
+    if (this.dbIndex[databaseName] || !this.catalogEntry) {
+      this.setDatabase(databaseName);
+      return;
+    }
+    // Prevents the reload from selecting the previous database in the editor
+    this.selectedDatabase(null);
+    const databasesSub = this.databases.subscribe(databases => {
+      if (databases.length) {
+        databasesSub.dispose();
+        if (this.dbIndex[databaseName]) {
+          this.setDatabase(databaseName);
+        }
+      }
+    });
+    this.catalogEntry.clearCache({ silenceErrors: true }); // Triggers the reload
+  }
+
   whenLoaded(callback) {
     const self = this;
     self.loadedDeferred.done(callback);

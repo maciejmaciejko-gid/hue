@@ -82,12 +82,13 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
     });
   });
 
-  it('should not suggest anything for "SELECT u.|"', () => {
+  it('should only suggest the functions of a database for "SELECT u.|"', () => {
     assertAutoComplete({
       beforeCursor: 'SELECT u.',
       afterCursor: '',
       expectedResult: {
-        lowerCase: false
+        lowerCase: false,
+          suggestDatabaseFunctions: { identifierChain: [{ name: 'u' }] }
       }
     });
   });

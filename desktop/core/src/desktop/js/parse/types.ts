@@ -144,6 +144,10 @@ export interface AutocompleteParseResult {
     prependFrom: boolean;
     prependQuestionMark: boolean;
   }[];
+  suggestDatabaseFunctions?: {
+    appendBacktick?: boolean;
+    identifierChain: IdentifierChainEntry[];
+  };
   suggestDatabases?: {
     appendBacktick?: boolean;
     appendDot?: boolean;

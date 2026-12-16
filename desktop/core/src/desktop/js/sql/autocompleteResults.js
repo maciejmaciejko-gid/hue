@@ -22,6 +22,7 @@ import sqlAnalyzerRepository from 'catalog/analyzer/sqlAnalyzerRepository';
 import dataCatalog from 'catalog/dataCatalog';
 import HueColors from 'utils/hueColors';
 import huePubSub from 'utils/huePubSub';
+import { getDatabaseUdfScope } from 'sql/reference/databaseUdfScope';
 import { getUdfScope } from 'sql/reference/udfScope';
 import I18n from 'utils/i18n';
 import sqlUtils from 'sql/sqlUtils';
@@ -40,6 +41,7 @@ import equalIgnoreCase from 'utils/string/equalIgnoreCase';
 import {
   findUdf,
   getArgumentDetailsForUdf,
+  getDatabaseUdfs,
   getUdfsWithReturnTypes,
   getReturnTypesForUdf
 } from './reference/sqlUdfRepository';
@@ -475,6 +477,7 @@ class AutocompleteResults {
       const databasesPromise = this.loadDatabases();
       trackPromise(this.handleColRefKeywords(colRefPromise));
       trackPromise(this.handleFunctions(colRefPromise));
+      trackPromise(this.handleDatabaseFunctions(databasesPromise));
       trackPromise(this.handleDatabases(databasesPromise));
       const tablesPromise = trackPromise(this.handleTables(databasesPromise));
       const columnsPromise = trackPromise(this.handleColumns(colRefPromise, tablesPromise));
@@ -857,6 +860,48 @@ class AutocompleteResults {
       } catch (err) {}
     }
 
+    this.loadingFunctions(false);
+    return suggestions;
+  }
+
+  // Functions after the name of a database, e.g. "SELECT db.|"
+  async handleDatabaseFunctions(databasesPromise) {
+    const { suggestColumns, suggestDatabaseFunctions } = this.parseResult;
+    const suggestion = suggestDatabaseFunctions || suggestColumns;
+    if (this.dialect() !== FLINK_DIALECT || !suggestion?.identifierChain?.length) {
+      return [];
+    }
+
+    const scope = getDatabaseUdfScope(
+      this.parseResult,
+      (await databasesPromise).map(dbEntry => dbEntry.name),
+      this.snippet.namespace()?.catalog
+    );
+    if (!scope) {
+      return [];
+    }
+
+    this.loadingFunctions(true);
+    const suggestions = [];
+    try {
+      for (const udf of await getDatabaseUdfs(this.snippet.connector(), scope)) {
+        const name = await sqlUtils.backTickIfNeeded(
+          this.snippet.connector(),
+          udf.name,
+          undefined,
+          suggestion.appendBacktick,
+          true
+        );
+        suggestions.push({
+          category: CATEGORIES.UDF,
+          value: name + '()',
+          filterValue: udf.name,
+          meta: udf.returnTypes.join('|'),
+          popular: ko.observable(false),
+          details: udf
+        });
+      }
+    } catch (err) {}
     this.loadingFunctions(false);
     return suggestions;
   }

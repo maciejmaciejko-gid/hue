@@ -1039,6 +1039,12 @@ const initSqlParser = function (parser) {
           });
         }
       } else {
+        if (!tablePrimaries.length) {
+          // Without a table it can only be a function in a database, e.g. "SELECT db.|"
+          parser.yy.result.suggestDatabaseFunctions = {
+            identifierChain: parser.yy.result.suggestColumns.identifierChain.concat()
+          };
+        }
         parser.expandIdentifierChain({
           wrapper: parser.yy.result.suggestColumns,
           anyOwner: false,
