@@ -23,8 +23,83 @@ NonStartingToken
 
 // Element access of ARRAY and MAP columns, e.g. "SELECT arr[1].field, m['key'].field FROM tbl". The identifier chain
 // only keeps the column name, the array item or map value is resolved from the column type by the autocompleter.
-ColumnIdentifier
- : RegularOrBacktickedIdentifier ElementAccessList  -> { identifier: { name: $1, keySet: true }, location: @1 }
+//
+// This is separate from BasicIdentifierChain as Flink doesn't support the asterisk after an element access, i.e.
+// "SELECT col.a.* FROM tbl" is valid but "SELECT arr[1].a.* FROM tbl" is not.
+ColumnReference
+ : ElementAccessChain
+   {
+     parser.yy.locations[parser.yy.locations.length - 1].type = 'column';
+   }
+ ;
+
+ColumnReference_EDIT
+ : ElementAccessChain_EDIT
+ ;
+
+ColumnOrArbitraryFunctionRef
+ : ElementAccessChain
+   {
+     var lastLoc = parser.yy.locations[parser.yy.locations.length - 1];
+     if (lastLoc.type !== 'variable') {
+       lastLoc.type = 'column';
+     }
+     var firstLoc = parser.yy.locations[parser.yy.locations.length - $1.length];
+     $$ = { chain: $1, firstLoc: firstLoc, lastLoc: lastLoc }
+   }
+ ;
+
+ColumnOrArbitraryFunctionRef_EDIT
+ : ElementAccessChain_EDIT
+ ;
+
+ElementAccessChain
+ : RegularOrBacktickedIdentifier ElementAccessList
+   {
+     $$ = [ { name: $1, keySet: true } ];
+     parser.yy.firstChainLocation = parser.addUnknownLocation(@1, $$.concat());
+   }
+ | BasicIdentifierChain '.' RegularOrBacktickedIdentifier ElementAccessList
+   {
+     if (parser.yy.firstChainLocation) {
+       parser.yy.firstChainLocation.firstInChain = true;
+       delete parser.yy.firstChainLocation;
+     }
+     $1.push({ name: $3, keySet: true });
+     parser.addUnknownLocation(@3, $1.concat());
+   }
+ | ElementAccessChain '.' RegularOrBacktickedIdentifier
+   {
+     if (parser.yy.firstChainLocation) {
+       parser.yy.firstChainLocation.firstInChain = true;
+       delete parser.yy.firstChainLocation;
+     }
+     $1.push({ name: $3 });
+     parser.addUnknownLocation(@3, $1.concat());
+   }
+ | ElementAccessChain '.' RegularOrBacktickedIdentifier ElementAccessList
+   {
+     if (parser.yy.firstChainLocation) {
+       parser.yy.firstChainLocation.firstInChain = true;
+       delete parser.yy.firstChainLocation;
+     }
+     $1.push({ name: $3, keySet: true });
+     parser.addUnknownLocation(@3, $1.concat());
+   }
+ ;
+
+ElementAccessChain_EDIT
+ : ElementAccessChain '.' PartialBacktickedOrPartialCursor
+   {
+     parser.suggestColumns({ identifierChain: $1 });
+     $$ = {};
+   }
+ | ElementAccessChain '.' PartialBacktickedOrPartialCursor '.' BasicIdentifierChain
+   {
+     parser.suggestColumns({ identifierChain: $1 });
+     $$ = {};
+   }
+ | ElementAccessChain '.' RegularOrBacktickedIdentifier ElementAccessList_EDIT  -> {}
  ;
 
 ElementAccessList

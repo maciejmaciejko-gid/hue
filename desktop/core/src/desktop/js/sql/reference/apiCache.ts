@@ -19,7 +19,7 @@ import { UdfCategory } from 'sql/reference/types';
 import { Connector } from 'config/types';
 
 const GLOBAL_UDF_CACHE_KEY = 'HUE_GLOBAL_UDF_KEY';
-const VERSION = '0';
+const VERSION = '1';
 
 const getStore = (connector: Connector) =>
   localForage.createInstance({

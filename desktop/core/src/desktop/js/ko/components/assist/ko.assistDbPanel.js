@@ -27,6 +27,7 @@ import {
   ASSIST_SET_SOURCE_EVENT,
   ASSIST_SHOW_SOLR_EVENT,
   ASSIST_SHOW_SQL_EVENT,
+  ASSIST_STATEMENT_EXECUTED_EVENT,
   SHOW_LEFT_ASSIST_EVENT
 } from './events';
 import { ASSIST_KEY_COMPONENT } from './ko.assistKey';
@@ -39,6 +40,9 @@ import {
   findEditorConnector
 } from 'config/hueConfig';
 import AssistDbSource from 'ko/components/assist/assistDbSource';
+import { EXECUTABLE_TRANSITIONED_TOPIC } from 'apps/editor/execution/events';
+import { ExecutionStatus } from 'apps/editor/execution/sqlExecutable';
+import { getFlinkCatalogChange } from 'sql/flinkCatalogStatement';
 import componentUtils from 'ko/components/componentUtils';
 import huePubSub from 'utils/huePubSub';
 import I18n from 'utils/i18n';
@@ -298,14 +302,14 @@ const TEMPLATE =
       </a>
       <!-- /ko -->
       <!-- ko ifnot: selectedSource().selectedNamespace().selectedDatabase() -->
-      <!-- ko if: window.HAS_MULTI_CLUSTER-->
+      <!-- ko if: selectedSource().showNamespaces -->
       <a data-bind="click: back">
         <i class="fa fa-chevron-left assist-breadcrumb-back" data-testid="assist-sql--databases-breadcrumb-back--button"></i>
-        <i class="fa fa-snowflake-o assist-breadcrumb-text"></i>
+        <i class="fa assist-breadcrumb-text" data-bind="css: selectedSource().hasCatalogs ? 'fa-book' : 'fa-snowflake-o'"></i>
         <span class="assist-breadcrumb-text" data-bind="text: breadcrumb, attr: {'title': breadcrumbTitle }"></span>
       </a>
       <!-- /ko -->
-      <!-- ko ifnot: window.HAS_MULTI_CLUSTER -->
+      <!-- ko ifnot: selectedSource().showNamespaces -->
       <a data-bind="click: back">
         <i class="fa fa-chevron-left assist-breadcrumb-back" data-testid="assist-sql--databases-breadcrumb-back--button"></i>
         <i class="fa fa-server assist-breadcrumb-text"></i>
@@ -347,7 +351,7 @@ const TEMPLATE =
     <div class="assist-db-header-actions">
       <!-- ko ifnot: loading -->
       <span class="assist-tables-counter">(<span data-bind="text: filteredNamespaces().length"></span>)</span>
-      <!-- ko if: window.HAS_MULTI_CLUSTER -->
+      <!-- ko if: showNamespaces -->
       <a class="inactive-action" href="javascript:void(0)" data-bind="click: triggerRefresh"><i class="pointer fa fa-refresh" data-bind="css: { 'fa-spin blue' : loading }" title="${I18n(
         'Refresh'
       )}"></i></a>
@@ -412,7 +416,7 @@ const TEMPLATE =
   <script type="text/html" id="assist-namespaces-template">
     <div class="assist-flex-header">
       <div class="assist-inner-header">
-        ${I18n('Namespaces')}
+        <span data-bind="text: hasCatalogs ? '${I18n('Catalogs')}' : '${I18n('Namespaces')}'"></span>
         <!-- ko template: 'assist-namespace-header-actions' --><!-- /ko -->
       </div>
     </div>
@@ -444,7 +448,7 @@ const TEMPLATE =
           <!-- /ko -->
           <!-- ko if: status() !== 'STARTING' -->
           <!-- ko if: namespace.computes.length -->
-          <a class="assist-table-link" href="javascript: void(0);" data-bind="click: function () { $parent.selectedNamespace($data); }"><i class="fa fa-fw fa-snowflake-o muted valign-middle"></i> <span data-bind="text: name"></span></a>
+          <a class="assist-table-link" href="javascript: void(0);" data-bind="click: function () { $parent.selectNamespace($data); }"><i class="fa fa-fw muted valign-middle" data-bind="css: $parent.hasCatalogs ? 'fa-book' : 'fa-snowflake-o'"></i> <span data-bind="text: name"></span></a>
           <!-- /ko -->
           <!-- ko ifnot: namespace.computes.length -->
           <span class="assist-table-link" title="${I18n(
@@ -597,7 +601,7 @@ class AssistDbPanel {
           if (this.selectedSource().selectedNamespace().selectedDatabase()) {
             return this.selectedSource().selectedNamespace().selectedDatabase().catalogEntry.name;
           }
-          if (window.HAS_MULTI_CLUSTER) {
+          if (this.selectedSource().showNamespaces) {
             return this.selectedSource().selectedNamespace().name;
           }
         }
@@ -669,18 +673,20 @@ class AssistDbPanel {
         const assistDbSource = this.sourceIndex[connector.id];
         if (assistDbSource) {
           assistDbSource.loadedDeferred.done(() => {
-            if (assistDbSource.selectedNamespace()) {
-              assistDbSource.selectedNamespace().loadedDeferred.done(() => {
-                if (assistDbSource.selectedNamespace().selectedDatabase()) {
-                  deferred.resolve(
-                    assistDbSource.selectedNamespace().selectedDatabase().catalogEntry
-                  );
+            // When the list of catalogs is open the last selected one is still the active one
+            const assistNamespace =
+              assistDbSource.selectedNamespace() ||
+              (assistDbSource.hasCatalogs && assistDbSource.lastSelectedNamespace);
+            if (assistNamespace) {
+              assistNamespace.loadedDeferred.done(() => {
+                if (assistNamespace.selectedDatabase()) {
+                  deferred.resolve(assistNamespace.selectedDatabase().catalogEntry);
                 } else {
                   let lastSelectedDb = getFromLocalStorage(
                     'assist_' +
                       connector.id +
                       '_' +
-                      assistDbSource.selectedNamespace().namespace.id +
+                      assistNamespace.namespace.id +
                       '.lastSelectedDb'
                   );
                   if (!lastSelectedDb && lastSelectedDb !== '') {
@@ -689,8 +695,8 @@ class AssistDbPanel {
                   dataCatalog
                     .getEntry({
                       connector: connector,
-                      namespace: assistDbSource.selectedNamespace().namespace,
-                      compute: assistDbSource.selectedNamespace().compute,
+                      namespace: assistNamespace.namespace,
+                      compute: assistNamespace.compute(),
                       path: [lastSelectedDb]
                     })
                     .then(deferred.resolve);
@@ -713,6 +719,28 @@ class AssistDbPanel {
 
         return deferred;
       };
+
+      const onStatementExecuted = ({ connector, statement }) => {
+        const source = connector && this.sourceIndex[connector.id];
+        const change = source?.hasCatalogs && statement && getFlinkCatalogChange(statement);
+        if (change) {
+          source.followCatalogChange(change);
+        }
+      };
+
+      huePubSub.subscribe(ASSIST_STATEMENT_EXECUTED_EVENT, onStatementExecuted);
+
+      huePubSub.subscribe(EXECUTABLE_TRANSITIONED_TOPIC, ({ executable, oldStatus, newStatus }) => {
+        if (
+          oldStatus === ExecutionStatus.running &&
+          (newStatus === ExecutionStatus.available || newStatus === ExecutionStatus.success)
+        ) {
+          onStatementExecuted({
+            connector: executable.executor.connector(),
+            statement: executable.getRawStatement()
+          });
+        }
+      });
 
       huePubSub.subscribe(ASSIST_GET_DATABASE_EVENT, options => {
         getSelectedDatabase(options.connector).done(options.callback);
@@ -787,7 +815,7 @@ class AssistDbPanel {
         if (this.selectedSource().selectedNamespace().selectedDatabase()) {
           this.selectedSource().selectedNamespace().selectedDatabase(null);
           this.selectedSource().selectedNamespace().selectedDatabaseChanged();
-        } else if (window.HAS_MULTI_CLUSTER) {
+        } else if (this.selectedSource().showNamespaces) {
           this.selectedSource().selectedNamespace(null);
         } else {
           this.selectedSource(null);

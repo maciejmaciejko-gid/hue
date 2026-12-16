@@ -916,6 +916,15 @@ export default class Snippet {
     }
   }
 
+  handleAssistCatalogSelection({ connector, namespace, database }) {
+    if (connector.id === this.connector().id && this.namespace()?.id !== namespace.id) {
+      this.namespace(namespace);
+      if (database) {
+        this.database(database);
+      }
+    }
+  }
+
   handleAssistSelection(entry) {
     if (this.ignoreNextAssistDatabaseUpdate) {
       this.ignoreNextAssistDatabaseUpdate = false;
@@ -1086,6 +1095,7 @@ export default class Snippet {
       properties: komapping.toJS(this.properties), // TODO: Drop komapping
       result: {}, // TODO: Moved to executor but backend requires it
       database: this.database(),
+      catalog: this.namespace()?.catalog,
       compute: this.compute(),
       wasBatchExecuted: this.wasBatchExecuted()
     });

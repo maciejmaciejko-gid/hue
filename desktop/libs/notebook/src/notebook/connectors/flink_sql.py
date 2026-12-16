@@ -38,6 +38,10 @@ SESSION_CLUSTER_URL_PARAM = "session_cluster_url"
 DEFAULT_CATALOG_PARAM = "default_catalog"
 DEFAULT_DATABASE_PARAM = "default_database"
 LIST_ALL_FUNCTIONS_PARAM = "list_all_functions"
+# Statements that have to work also when the catalog selected in the UI doesn't exist (anymore)
+CATALOG_STATEMENT_REGEX = re.compile(
+  r'^(?:\s|--[^\n]*\n|/\*.*?\*/)*(?:(?:CREATE|DROP|ALTER|USE|SHOW|DESCRIBE|DESC)\s+(?:CREATE\s+)?CATALOGS?|SET|RESET)\b',
+  re.IGNORECASE | re.DOTALL)
 
 
 def query_error_handler(func):
@@ -66,6 +70,16 @@ def parse_error(error):
     return error
   elif len(caused_by) >= 1:
     return caused_by[-1]
+
+
+def quote_path(*names):
+  # Quotes and joins the given names and skips the empty ones, e.g. `catalog`.`database`.`table`
+  return '.'.join('`%s`' % name.replace('`', '``') for name in names if name)
+
+
+def get_catalog(snippet):
+  # The catalog selected in the UI, None means the current catalog of the session
+  return snippet.get('catalog') if isinstance(snippet, dict) else None
 
 
 class FlinkSqlApi(Api):
@@ -203,6 +217,9 @@ class FlinkSqlApi(Api):
 
     statement = snippet['statement'].strip().rstrip(';')
 
+    if not CATALOG_STATEMENT_REGEX.match(statement):
+      self._apply_selected_catalog(session, get_catalog(snippet))
+
     # TODO: Operations such as add, alter, create, drop, use, load, unload can be executed using simple path via
     # /sessions/:session_handle/configure-session
     operation_handle = self.db.execute_statement(session_handle=session_handle, statement=statement)
@@ -212,6 +229,32 @@ class FlinkSqlApi(Api):
       'has_result_set': True,
       'guid': operation_handle['operationHandle'],
     }
+
+  def _apply_selected_catalog(self, session, catalog):
+    # Switches the session to the catalog selected in the UI, but only when the selection has changed since the last
+    # execution. This way a catalog or database set with a USE statement in the editor isn't reset.
+    if not catalog or session.get('selected_catalog') == catalog:
+      return
+
+    if self._show_current_catalog(session) != catalog:
+      self._use_catalog(session, catalog)
+
+    session['selected_catalog'] = catalog
+    self._set_session_info_to_user(session)
+
+  def _show_current_catalog(self, session):
+    operation_handle = self.db.execute_statement(session_handle=session['id'], statement='SHOW CURRENT CATALOG')
+    result = self._check_status_and_fetch_result(session['id'], operation_handle['operationHandle'])
+    return result[0][0] if result else None
+
+  @query_error_handler
+  def get_catalogs(self):
+    """
+    Returns the names of all the catalogs, the default one is first.
+    """
+    catalogs = self._show_catalogs()
+    default_catalog = self.default_catalog or self._show_current_catalog(self._get_session())
+    return sorted(catalogs, key=lambda name: (name != default_catalog, name.lower()))
 
   def _is_sync_statement(self, statement):
     return bool(re.match(r'^(add|alter|create|drop|load|unload|use)\b', statement, re.IGNORECASE))
@@ -297,6 +340,7 @@ class FlinkSqlApi(Api):
   @query_error_handler
   def autocomplete(self, snippet, database=None, table=None, column=None, nested=None, operation=None):
     response = {}
+    catalog = get_catalog(snippet)
 
     if operation == 'functions':
       response['functions'] = self._show_functions(database)
@@ -304,12 +348,14 @@ class FlinkSqlApi(Api):
       # When function signature is requested the following call is executed:
       # autocomplete(db=<function_name>, table=None, col=None, nested=None, op=function)
       response['function'] = self._show_function(database)
+    elif operation == 'describe_functions':
+      response['functions'] = self._describe_functions(database)
     elif database is None:
-      response['databases'] = self._show_databases()
+      response['databases'] = self._show_databases(catalog)
     elif table is None:
-      response['tables_meta'] = self._show_tables(database)
+      response['tables_meta'] = self._show_tables(database, catalog)
     elif column is None:
-      columns = self._get_columns(database, table)
+      columns = self._get_columns(database, table, catalog)
       response['columns'] = [col['name'] for col in columns]
       response['extended_columns'] = [{
         'comment': col.get('comment'),
@@ -319,7 +365,7 @@ class FlinkSqlApi(Api):
         for col in columns
       ]
     else:
-      response = self._get_column(database, table, column, nested)
+      response = self._get_column(database, table, column, nested, catalog)
 
     return response
 
@@ -329,16 +375,16 @@ class FlinkSqlApi(Api):
     if operation == 'hello':
       snippet['statement'] = "SELECT 'Hello World!'"
     else:
-      column_tree = self._get_column(database, table, column) if column and nested else None
+      catalog = get_catalog(snippet)
+      column_tree = self._get_column(database, table, column, catalog=catalog) if column and nested else None
       select_clause = self._get_sample_select_clause(column, nested, column_tree)
       if select_clause is None:
         # MAP keys and values can't be selected without knowing a key, MULTISET elements can't be accessed
         return {'status': 0, 'result': {}, 'rows': [], 'full_headers': []}
 
-      snippet['statement'] = "SELECT %(select)s FROM `%(database)s`.`%(table)s` AS `t` LIMIT 25;" % {
+      snippet['statement'] = "SELECT %(select)s FROM %(table)s AS `t` LIMIT 25;" % {
         'select': select_clause,
-        'database': database,
-        'table': table
+        'table': quote_path(catalog, database, table)
       }
 
     session = self._get_session()
@@ -491,35 +537,49 @@ class FlinkSqlApi(Api):
 
   def _show_databases(self, catalog=None):
     session = self._get_session()
-    statement = 'SHOW DATABASES IN `%(catalog)s`' % {'catalog': catalog} if catalog else 'SHOW DATABASES'
+    statement = 'SHOW DATABASES IN %s' % quote_path(catalog) if catalog else 'SHOW DATABASES'
     operation_handle = self.db.execute_statement(session_handle=session['id'], statement=statement)
     db_list = self._check_status_and_fetch_result(session['id'], operation_handle['operationHandle'])
 
     return [db[0] for db in db_list]
 
-  def _show_tables(self, database):
+  def _show_tables(self, database, catalog=None):
     session = self._get_session()
     session_handle = session['id']
 
     operation_handle = self.db.execute_statement(session_handle=session_handle,
-                                                 statement='SHOW TABLES IN `%(database)s`' % {'database': database})
+                                                 statement='SHOW TABLES IN %s' % quote_path(catalog, database))
     table_list = self._check_status_and_fetch_result(session_handle, operation_handle['operationHandle'])
+    views = self._show_views(session_handle, database, catalog)
 
     return [{
       'name': table[0],
-      'type': 'Table',
+      'type': 'View' if table[0] in views else 'Table',
       'comment': '',
     }
       for table in table_list
     ]
 
-  def _get_columns(self, database, table):
+  def _show_views(self, session_handle, database, catalog=None):
+    # SHOW TABLES lists both the tables and the views without telling them apart.
+    try:
+      operation_handle = self.db.execute_statement(session_handle=session_handle,
+                                                   statement='SHOW VIEWS IN %s' % quote_path(catalog, database))
+      view_list = self._check_status_and_fetch_result(session_handle, operation_handle['operationHandle'])
+    except Exception as e:
+      # Older Flink versions don't support the IN clause, the views are then listed as tables.
+      LOG.warning('Could not list the views of %s: %s' % (database, e))
+      return set()
+
+    return {view[0] for view in view_list}
+
+  def _get_columns(self, database, table, catalog=None):
     session = self._get_session()
     session_handle = session['id']
 
     operation_handle = self.db.execute_statement(
       session_handle=session_handle,
-      statement='DESCRIBE `%(database)s`.`%(table)s`' % {'database': database, 'table': table})
+      statement='DESCRIBE %s' % quote_path(catalog, database, table))
     column_list = self._check_status_and_fetch_result(session_handle, operation_handle['operationHandle'])
 
     return [{
@@ -530,10 +590,10 @@ class FlinkSqlApi(Api):
       for col in column_list
     ]
 
-  def _get_column(self, database, table, column, nested=None):
+  def _get_column(self, database, table, column, nested=None, catalog=None):
     # Complex types (ROW, ARRAY, MAP, MULTISET) are returned as a tree, possibly nested, e.g.:
     # {'name': 'address', 'type': 'row', 'fields': [{'name': 'city', 'type': 'string'}, ...]}
-    col = next((col for col in self._get_columns(database, table) if col['name'] == column), None)
+    col = next((col for col in self._get_columns(database, table, catalog) if col['name'] == column), None)
     if col is None:
       raise Exception('Could not find column `%s`.`%s`.`%s`' % (database, table, column))
 
@@ -590,25 +650,54 @@ class FlinkSqlApi(Api):
     return [{'name': function[0]} for function in function_list]
 
   def _show_function(self, function_name):
-    session = self._get_session()
-    if session.get('flink_version') and session['flink_version'].startswith('2.'):
-      # Describe function is available as of Flink 2.0.
-      operation_handle = self.db.execute_statement(
-        session_handle=session['id'],
-        statement='DESCRIBE FUNCTION EXTENDED %(function_name)s' % {'function_name': function_name})
-      properties = dict(self._check_status_and_fetch_result(session['id'], operation_handle['operationHandle']))
+    return self._describe_function(self._get_session(), function_name)
 
-      # Function can be overloaded (multiple signatures). But only the first signature will be returned.
-      signatures = properties.get('signature').split('\n')
-      return {
-        'name': function_name,
-        'signature': signatures[0],
-      }
-    else:
+  def _describe_functions(self, database):
+    functions = self._show_functions(database)
+    session = self._get_session()
+    result = []
+    for function in functions:
+      try:
+        result.append(self._describe_function(session, function['name'], close=True))
+      except Exception as e:
+        # One broken function, e.g. with a missing jar, should not hide the signatures of the others
+        LOG.warning('Could not describe the function %s: %s' % (function['name'], e))
+    return result
+
+  def _describe_function(self, session, function_name, close=False):
+    # Describe function is available as of Flink 2.0.
+    if not (session.get('flink_version') and session['flink_version'].startswith('2.')):
       return {'name': function_name}
 
+    # The name has to be quoted as many functions are named like a keyword, e.g. COALESCE, LIKE or substring
+    operation_handle = self.db.execute_statement(
+      session_handle=session['id'],
+      statement='DESCRIBE FUNCTION EXTENDED %s' % self._quote_function_name(function_name))
+    try:
+      properties = dict(self._check_status_and_fetch_result(session['id'], operation_handle['operationHandle']))
+    finally:
+      if close:
+        try:
+          self.db.close_statement(session['id'], operation_handle['operationHandle'])
+        except Exception as e:
+          LOG.debug('Could not close the describe operation of %s: %s' % (function_name, e))
+
+    function = {'name': function_name}
+    if properties.get('signature'):
+      # An overloaded function has one signature per line
+      function['signature'] = properties['signature']
+    return function
+
+  def _quote_function_name(self, function_name):
+    if self.list_all_functions:
+      # User functions are listed as <catalog_name>.<database_name>.<function_name>, see _show_all_functions
+      parts = function_name.split('.')
+      if len(parts) >= 3:
+        return quote_path(parts[0], '.'.join(parts[1:-1]), parts[-1])
+    return quote_path(function_name)
+
   def _use_catalog(self, session, catalog):
-    self.db.configure_session(session['id'], "USE CATALOG `%s`" % catalog)
+    self.db.configure_session(session['id'], "USE CATALOG %s" % quote_path(catalog))
 
   def _use_database(self, session, catalog, database):
     if catalog:

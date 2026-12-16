@@ -31,6 +31,7 @@ export interface ApiUdf {
 
 const FUNCTION_OPERATION = 'function';
 const FUNCTIONS_OPERATION = 'functions';
+const DESCRIBE_FUNCTIONS_OPERATION = 'describe_functions';
 const DEFAULT_DESCRIPTION = I18n('No description available.');
 const DEFAULT_RETURN_TYPES = ['T'];
 const DEFAULT_ARGUMENTS = [[{ type: 'T', multiple: true }]];
@@ -162,6 +163,22 @@ export const fetchUdfs = async (
     if (response?.functions) {
       return adaptApiFunctions(response.functions);
     }
+  } catch {}
+  return [];
+};
+
+/**
+ * Fetches all the functions including their signatures in one request, only supported for Flink.
+ */
+export const fetchDescribedUdfs = async (
+  connector: Connector,
+  silenceErrors = true
+): Promise<ApiUdf[]> => {
+  const data = createRequestData(connector, DESCRIBE_FUNCTIONS_OPERATION);
+
+  try {
+    const response = await post<{ functions?: ApiUdf[] }>(createUrl(), data, { silenceErrors });
+    return response?.functions || [];
   } catch {}
   return [];
 };

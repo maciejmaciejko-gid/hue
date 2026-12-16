@@ -20,8 +20,9 @@ import * as ko from 'knockout';
 import { getComputes, getNamespaces } from 'catalog/contextCatalog';
 import { NAMESPACES_REFRESHED_TOPIC } from 'catalog/events';
 import AssistDbNamespace from 'ko/components/assist/assistDbNamespace';
+import { ASSIST_CATALOG_SELECTED_EVENT } from 'ko/components/assist/events';
 import huePubSub from 'utils/huePubSub';
-import { getFromLocalStorage } from 'utils/storageUtils';
+import { getFromLocalStorage, setInLocalStorage } from 'utils/storageUtils';
 
 class AssistDbSource {
   /**
@@ -46,8 +47,14 @@ class AssistDbSource {
     self.i18n = options.i18n;
     self.nonSqlType = options.nonSqlType;
     self.navigationSettings = options.navigationSettings;
+    // The catalogs of Flink are exposed as namespaces
+    self.hasCatalogs = self.connector.dialect === 'flink';
+    self.showNamespaces = self.hasCatalogs || !!window.HAS_MULTI_CLUSTER;
+    self.lastSelectedNamespace = undefined;
+
     self.initialNamespace =
-      options.initialNamespace || getFromLocalStorage('contextSelector.lastSelectedNamespace');
+      options.initialNamespace ||
+      (self.hasCatalogs && getFromLocalStorage(self.getLastCatalogStorageKey())) || getFromLocalStorage('contextSelector.lastSelectedNamespace');
     self.initialCompute =
       options.initialCompute || getFromLocalStorage('contextSelector.lastSelectedCompute');
 
@@ -99,6 +106,12 @@ class AssistDbSource {
     };
 
     self.selectedNamespace.subscribe(namespace => {
+      if (namespace) {
+        self.lastSelectedNamespace = namespace;
+        if (self.hasCatalogs && !self.navigationSettings.rightAssist) {
+          setInLocalStorage(self.getLastCatalogStorageKey(), { id: namespace.namespace.id });
+        }
+      }
       if (namespace && !namespace.loaded() && !namespace.loading()) {
         namespace.initDatabases(ensureDbSet);
       } else {
@@ -146,6 +159,65 @@ class AssistDbSource {
         .finally(() => {
           self.loading(false);
         });
+    });
+  }
+
+  getLastCatalogStorageKey() {
+    return 'assist_' + this.connector.id + '.lastSelectedCatalog';
+  }
+
+  /**
+   * Selects the given namespace, for catalogs it also switches the active editor to it.
+   */
+  selectNamespace(assistNamespace) {
+    this.selectedNamespace(assistNamespace);
+    if (this.hasCatalogs) {
+      huePubSub.publish(ASSIST_CATALOG_SELECTED_EVENT, {
+        connector: this.connector,
+        namespace: assistNamespace.namespace,
+        database: assistNamespace.selectedDatabase()?.catalogEntry.name
+      });
+    }
+  }
+
+  /**
+   * Follows a change of the current catalog made with a statement in the editor
+   */
+  followCatalogChange({ type, catalog, database }) {
+    const findCatalog = () =>
+      this.namespaces().find(assistNamespace => assistNamespace.namespace.catalog === catalog);
+
+    const select = () => {
+      const assistNamespace = findCatalog();
+      if (!assistNamespace) {
+        return;
+      }
+      if (this.selectedNamespace() !== assistNamespace) {
+        this.selectNamespace(assistNamespace);
+      }
+      if (database) {
+        assistNamespace.whenLoaded(() => assistNamespace.setDatabase(database));
+      }
+    };
+
+    this.whenLoaded(() => {
+      if (type === 'use' && findCatalog()) {
+        select();
+        return;
+      }
+      // A created, dropped or not yet known catalog, the namespaces are updated with NAMESPACES_REFRESHED_TOPIC
+      getNamespaces({ connector: this.connector, clearCache: true, silenceErrors: true })
+        .then(() => {
+          if (type === 'use') {
+            const loadingSub = this.loading.subscribe(loading => {
+              if (!loading) {
+                loadingSub.dispose();
+                select();
+              }
+            });
+          }
+        })
+        .catch(() => {});
     });
   }
 

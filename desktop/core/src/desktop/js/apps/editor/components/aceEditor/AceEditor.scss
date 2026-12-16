@@ -347,6 +347,7 @@
   }
 
   .autocompleter-details-contents .details-code {
+    white-space: pre-line;
     background-color: $fluidx-gray-040;
     padding: 3px;
     color: $fluidx-gray-700;

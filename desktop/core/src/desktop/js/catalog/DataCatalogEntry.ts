@@ -109,6 +109,42 @@ export interface TableSourceMeta extends TimestampedData {
   support_updates?: boolean;
 }
 
+/**
+ * The type tree of nested types as returned by the backend, e.g. { type: 'array', item: { type: 'int' } }
+ */
+interface TypeTree {
+  type?: string;
+  name?: string;
+  fields?: TypeTree[];
+  item?: TypeTree;
+  key?: TypeTree;
+  value?: TypeTree;
+}
+
+/**
+ * Formats a type tree the way Flink prints types, e.g. ROW<`id` BIGINT, `tags` ARRAY<STRING>>
+ */
+const formatFlinkType = (tree: TypeTree): string => {
+  const type = tree.type || '';
+  if (type.includes('<')) {
+    return type; // Already the full definition, the case of the field names has to be preserved
+  }
+  const typeName = type.toUpperCase();
+  if (tree.fields) {
+    const fields = tree.fields.map(
+      field => `\`${(field.name || '').replace(/`/g, '``')}\` ${formatFlinkType(field)}`
+    );
+    return `${typeName}<${fields.join(', ')}>`;
+  }
+  if (tree.key && tree.value) {
+    return `${typeName}<${formatFlinkType(tree.key)}, ${formatFlinkType(tree.value)}>`;
+  }
+  if (tree.item) {
+    return `${typeName}<${formatFlinkType(tree.item)}>`;
+  }
+  return typeName;
+};
+
 export interface ComplexDetails {
   index?: number;
   isMapValue: boolean;
@@ -1409,7 +1445,8 @@ export default class DataCatalogEntry {
         return false;
       }
       if (this.sourceMeta) {
-        return !(<TableSourceMeta>this.sourceMeta).is_view;
+        // Not all connectors set is_view in the source meta, isView() also checks the definition
+        return !this.isView();
       }
       if (this.definition && this.definition.type) {
         return this.definition.type.toLowerCase() === 'table';
@@ -1573,6 +1610,23 @@ export default class DataCatalogEntry {
       (this.definition && this.definition.type) ||
       ''
     );
+  }
+
+  /**
+   * Returns the type of the entry for display purposes. For Flink it includes the nested types, e.g.
+   * ROW<`id` BIGINT, `tags` ARRAY<STRING>>, for other dialects it's the same as getType().
+   */
+  getDisplayType(): string {
+    if (this.getDialect() !== 'flink' || !this.isField()) {
+      return this.getType();
+    }
+    // The definition of a column has the full type string from DESCRIBE, while its source meta, once loaded, and the
+    // definition of nested fields have the type as a tree.
+    const definition = this.definition as TypeTree | undefined;
+    if (definition?.type?.includes('<')) {
+      return definition.type;
+    }
+    return formatFlinkType((this.sourceMeta as TypeTree | undefined) || definition || {});
   }
 
   /**

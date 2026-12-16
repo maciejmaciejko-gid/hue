@@ -84,7 +84,7 @@ ${ components.menubar(is_embeddable) }
     </div>
     <!-- /ko -->
     <!-- ko with: source -->
-    <!-- ko if: window.HAS_MULTI_CLUSTER -->
+    <!-- ko if: showNamespaces -->
     <!-- ko if: namespaces().length === 0 -->
     <i class="margin-left-10 fa fa-warning"></i> ${ _('No namespaces found') }
     <!-- /ko -->

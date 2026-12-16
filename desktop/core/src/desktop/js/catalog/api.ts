@@ -163,7 +163,8 @@ export const fetchDescribe = ({
         format: 'json',
         cluster: JSON.stringify(entry.compute),
         source_type: getAssistConnectorId(entry),
-        connector: JSON.stringify(entry.getConnector())
+        connector: JSON.stringify(entry.getConnector()),
+        ...(entry.namespace?.catalog && { catalog: entry.namespace.catalog })
       },
       {
         silenceErrors,
@@ -452,7 +453,8 @@ export const fetchSample = ({
         notebook: {},
         snippet: JSON.stringify({
           type: getAssistConnectorId(entry),
-          compute: entry.compute
+          compute: entry.compute,
+          catalog: entry.namespace?.catalog
         }),
         async: true,
         operation: `"${operation || 'default'}"`,
@@ -569,7 +571,8 @@ export const fetchSourceMetadata = ({
       notebook: {},
       snippet: JSON.stringify({
         type: getAssistConnectorId(entry),
-        source: 'data'
+        source: 'data',
+        catalog: entry.namespace?.catalog
       }),
       operation: entry.isModel() ? 'model' : 'default',
       cluster: (entry.compute && JSON.stringify(entry.compute)) || '""'

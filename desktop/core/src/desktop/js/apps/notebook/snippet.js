@@ -36,6 +36,7 @@ import { ACTIVE_SNIPPET_CONNECTOR_CHANGED_EVENT } from 'apps/editor/events';
 import { findEditorConnector, getLastKnownConfig } from 'config/hueConfig';
 import {
   ASSIST_GET_DATABASE_EVENT,
+  ASSIST_STATEMENT_EXECUTED_EVENT,
   ASSIST_GET_SOURCE_EVENT,
   ASSIST_SET_SOURCE_EVENT
 } from 'ko/components/assist/events';
@@ -459,6 +460,15 @@ class Snippet {
         huePubSub.publish(ASSIST_SET_SOURCE_EVENT, self.type());
       }
     });
+
+    self.handleAssistCatalogSelection = function ({ connector, namespace, database }) {
+      if (connector.id === self.connector().id && self.namespace()?.id !== namespace.id) {
+        self.namespace(namespace);
+        if (database) {
+          self.database(database);
+        }
+      }
+    };
 
     let ignoreNextAssistDatabaseUpdate = false;
     self.handleAssistSelection = function (entry) {
@@ -1087,7 +1097,8 @@ class Snippet {
         if (path.length) {
           window.clearTimeout(refreshTimeouts[path.join('.')]);
           refreshTimeouts[path.join('.')] = window.setTimeout(() => {
-            ignoreNextAssistDatabaseUpdate = true;
+            // For Flink the assist panel and the editor follow each other, a selection must not be ignored
+            ignoreNextAssistDatabaseUpdate = self.dialect() !== 'flink';
             dataCatalog
               .getEntry({
                 namespace: self.namespace(),
@@ -1418,6 +1429,7 @@ class Snippet {
         properties: self.properties,
         result: self.result.getContext(),
         database: self.database,
+        catalog: self.namespace()?.catalog,
         compute: self.compute(),
         wasBatchExecuted: self.wasBatchExecuted()
       };
@@ -2353,6 +2365,7 @@ class Snippet {
     };
 
     self.checkStatus = function () {
+      const executedStatement = self.lastExecutedStatement()?.statement || self.statement();
       const _checkStatus = function () {
         self.lastCheckStatusRequest = $.post(
           '/notebook/api/check_status',
@@ -2393,6 +2406,10 @@ class Snippet {
                     self.fetchResult(100);
                   }
                   self.progress(100);
+                  huePubSub.publish(ASSIST_STATEMENT_EXECUTED_EVENT, {
+                    connector: self.connector(),
+                    statement: executedStatement
+                  });
                   if (self.isSqlDialect()) {
                     if (self.result.handle().has_result_set) {
                       const _query_id = notebook.id();

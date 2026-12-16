@@ -36,6 +36,33 @@ describe('flinkSyntaxParser.js', () => {
     expect(result).toBeFalsy();
   });
 
+  it('should find errors for the asterisk after an element access', () => {
+    // Flink only supports the asterisk after plain identifiers
+    [
+      'SELECT arr[1].* FROM tbl',
+      'SELECT t.a.arr[1].geo.* FROM tbl t',
+      "SELECT m['k'].a.b.* FROM tbl",
+      'SELECT id, t.arr[1].a[2].* FROM tbl t'
+    ].forEach(statement => {
+      const result = flinkSyntaxParser.parseSyntax(statement, '');
+
+      expect(result).toBeTruthy();
+      expect(result.text).toEqual('*');
+      expect(result.loc.first_column).toEqual(statement.indexOf('*'));
+    });
+  });
+
+  it('should not find errors for the asterisk after nested fields', () => {
+    [
+      'SELECT t.a.geo.* FROM tbl t',
+      'SELECT s.geo.* FROM (SELECT t.a.arr[1].geo AS geo FROM tbl t) s',
+      'SELECT u.geo.* FROM tbl t CROSS JOIN UNNEST(t.a.arr) AS u (ip, geo)',
+      'SELECT t.a.arr[1].b[2].c FROM tbl t ORDER BY t.a.arr[1].b, arr[1]'
+    ].forEach(statement => {
+      expect(flinkSyntaxParser.parseSyntax(statement, '')).toBeFalsy();
+    });
+  });
+
   it('should report incomplete statement for "SEL"', () => {
     const result = flinkSyntaxParser.parseSyntax('SEL', '');
 

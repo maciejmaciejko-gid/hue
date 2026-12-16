@@ -73,6 +73,23 @@ describe('sqlUtils.ts', () => {
     });
   });
 
+  describe('backTickIfNeeded for Flink', () => {
+    it('should quote dotted database and table names as a single identifier', async () => {
+      const connector = { dialect: 'flink', dialect_properties: {} } as unknown as Connector;
+      const provider = {
+        getReservedKeywords: jest.fn().mockResolvedValue(new Set(['TABLE']))
+      } as unknown as SqlReferenceProvider;
+
+      expect(
+        await sqlUtils.backTickIfNeeded(
+          connector,
+          'events-aggregated.authentications-rta.int1',
+          provider
+        )
+      ).toEqual('`events-aggregated.authentications-rta.int1`');
+    });
+  });
+
   describe('retrievePrecedingIdentifier', () => {
     it('should return the identifier before the cursor', () => {
       expect(sqlUtils.retrievePrecedingIdentifier('SELECT col', 10)).toEqual('col');

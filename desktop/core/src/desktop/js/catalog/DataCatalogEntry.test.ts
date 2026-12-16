@@ -306,6 +306,75 @@ describe('DataCatalogEntry.ts', () => {
     });
   });
 
+  describe('isTable and isView', () => {
+    it('should keep a view a view when the loaded source meta has no is_view', async () => {
+      const entry = await getEntry('someDb.someView');
+      entry.definition = { name: 'someView', type: 'View' };
+
+      expect(entry.isView()).toBeTruthy();
+      expect(entry.isTable()).toBeFalsy();
+
+      entry.sourceMeta = { columns: [], extended_columns: [] };
+
+      expect(entry.isView()).toBeTruthy();
+      expect(entry.isTable()).toBeFalsy();
+    });
+  });
+
+  describe('getDisplayType', () => {
+    const flinkConnector: Connector = { ...connectorOne, id: 'flinkConnector', dialect: 'flink' };
+
+    const getColumn = async (type: string, connector: Connector) => {
+      const entry = await getEntry('someDb.someTable.someCol', connector);
+      entry.sourceMeta = undefined;
+      entry.definition = { name: 'someCol', type };
+      return entry;
+    };
+
+    afterEach(async () => {
+      await dataCatalog.getCatalog(flinkConnector).clearStorageCascade();
+    });
+
+    it('should return the full type of nested Flink columns', async () => {
+      const type = 'ROW<`Id` BIGINT, `tags` ARRAY<STRING>>';
+      const entry = await getColumn(type, flinkConnector);
+
+      expect(entry.getDisplayType()).toEqual(type);
+      expect(entry.getType()).toEqual('row');
+
+      // Expanding the column loads the source meta where the type is just 'row'
+      entry.sourceMeta = { name: 'someCol', type: 'row', fields: [{ name: 'Id', type: 'bigint' }] };
+
+      expect(entry.getDisplayType()).toEqual(type);
+    });
+
+    it('should format the type tree of nested Flink fields', async () => {
+      const entry = await getColumn('row', flinkConnector);
+      Object.assign(entry.definition!, {
+        fields: [
+          { name: 'Id', type: 'bigint not null' },
+          { name: 'tags', type: 'array', item: { type: 'string' } },
+          {
+            name: 'attrs',
+            type: 'map',
+            key: { type: 'string' },
+            value: { type: 'row', fields: [{ name: 'a', type: 'decimal(10, 2)' }] }
+          }
+        ]
+      });
+
+      expect(entry.getDisplayType()).toEqual(
+        'ROW<`Id` BIGINT NOT NULL, `tags` ARRAY<STRING>, `attrs` MAP<STRING, ROW<`a` DECIMAL(10, 2)>>>'
+      );
+    });
+
+    it('should return the stripped type for other dialects', async () => {
+      const entry = await getColumn('struct<a:int>', connectorOne);
+
+      expect(entry.getDisplayType()).toEqual('struct');
+    });
+  });
+
   describe('getSample', () => {
     const emptySampleApiSpy = () => {
       jest.spyOn(CatalogApi, 'fetchSample').mockReturnValue(

@@ -240,6 +240,18 @@ const HueContextSelector = function (params) {
 
   self.reloadDatabases();
 
+  if (self.database && ko.isObservable(self.namespace)) {
+    // Catalogs are selected in the assist panel and each one has its own databases
+    let lastCatalog = self.namespace()?.catalog;
+    const catalogSub = self.namespace.subscribe(namespace => {
+      if (namespace?.catalog && namespace.catalog !== lastCatalog) {
+        lastCatalog = namespace.catalog;
+        self.reloadDatabases();
+      }
+    });
+    self.disposals.push(() => catalogSub.dispose());
+  }
+
   if (self.database) {
     huePubSub.subscribe('data.catalog.entry.refreshed', details => {
       if (details.entry.isSource()) {
@@ -427,6 +439,15 @@ HueContextSelector.prototype.reloadDatabases = function () {
                     databaseNames.push(databaseEntry.name);
                   });
                   self.availableDatabases(databaseNames);
+                  if (
+                    self[TYPES_INDEX.namespace.name]()?.catalog &&
+                    self.database() &&
+                    databaseNames.length &&
+                    !databaseNames.includes(self.database())
+                  ) {
+                    // The database of another catalog
+                    self.database(databaseNames.includes('default') ? 'default' : databaseNames[0]);
+                  }
                   if (!self.database() && databaseNames.length) {
                     /* The code below takes care of a corner case when the editor is loaded and the assist DB panel
                        isn't open in which case an active DB might not be set.

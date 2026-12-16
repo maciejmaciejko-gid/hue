@@ -26,7 +26,7 @@ import { matchesType } from './typeUtils';
 import I18n from 'utils/i18n';
 import huePubSub from 'utils/huePubSub';
 import { clearUdfCache, getCachedUdfCategories, setCachedUdfCategories } from './apiCache';
-import { fetchDescribe, fetchUdfs } from './apiUtils';
+import { ApiUdf, fetchDescribe, fetchDescribedUdfs, fetchUdfs } from './apiUtils';
 
 export const CLEAR_UDF_CACHE_EVENT = 'hue.clear.udf.cache';
 export const DESCRIBE_UDF_EVENT = 'hue.describe.udf';
@@ -70,16 +70,36 @@ const findUdfsToAdd = (
   return result;
 };
 
+const applyDescription = (udf: UdfDetails, apiUdf: Partial<ApiUdf>): void => {
+  if (apiUdf.description) {
+    udf.description = apiUdf.description;
+  }
+  if (apiUdf.signature) {
+    udf.signature = apiUdf.signature;
+  }
+  udf.described = true;
+};
+
 const mergeWithApiUdfs = async (
   categories: UdfCategory[],
   connector: Connector,
-  database?: string
+  database?: string,
+  cachedCategories?: UdfCategory[]
 ) => {
   const apiUdfs = await fetchUdfs(connector, database);
 
   if (apiUdfs.length) {
     const additionalUdfs = findUdfsToAdd(apiUdfs, categories);
     if (Object.keys(additionalUdfs).length) {
+      // Keep what has been described earlier, the list from the API only contains the names
+      cachedCategories?.forEach(category => {
+        Object.values(category.functions).forEach(cachedUdf => {
+          const udf = additionalUdfs[cachedUdf.name];
+          if (udf && cachedUdf.described) {
+            applyDescription(udf, cachedUdf);
+          }
+        });
+      });
       const generalCategory = {
         name: I18n('General'),
         functions: additionalUdfs
@@ -103,20 +123,52 @@ export const getUdfCategories = async (
       }
       let categories: UdfCategory[] = [];
       if (connector.dialect && sqlReferenceProvider.hasUdfCategories(connector.dialect)) {
-        categories = await sqlReferenceProvider.getUdfCategories(connector.dialect);
-        categories.forEach(category => {
-          Object.values(category.functions).forEach(udf => {
-            udf.described = true;
-          });
-        });
+        // Copied as the reference is shared and the UDFs from the API are added to the categories below
+        categories = (await sqlReferenceProvider.getUdfCategories(connector.dialect)).map(
+          category => {
+            const functions: UdfCategoryFunctions = {};
+            Object.keys(category.functions).forEach(key => {
+              functions[key] = { ...category.functions[key], described: true };
+            });
+            return { ...category, functions };
+          }
+        );
       }
-      await mergeWithApiUdfs(categories, connector, database);
+      await mergeWithApiUdfs(categories, connector, database, cachedCategories);
       await setCachedUdfCategories(connector, database, categories);
       resolve(categories);
     });
   }
 
   return await mergedUdfPromises[promiseKey];
+};
+
+export const canDescribeAllUdfs = (connector: Connector): boolean => connector.dialect === 'flink';
+
+/**
+ * Fetches the signatures of all the UDFs that haven't been described yet and returns the updated categories.
+ */
+export const describeAllUdfs = async (
+  sqlReferenceProvider: SqlReferenceProvider,
+  connector: Connector
+): Promise<UdfCategory[]> => {
+  const [categories, apiUdfs] = await Promise.all([
+    getUdfCategories(sqlReferenceProvider, connector),
+    fetchDescribedUdfs(connector)
+  ]);
+  if (apiUdfs.length) {
+    const apiUdfIndex = new Map(apiUdfs.map(apiUdf => [apiUdf.name, apiUdf]));
+    categories.forEach(category => {
+      Object.values(category.functions).forEach(udf => {
+        const apiUdf = apiUdfIndex.get(udf.name);
+        if (apiUdf && !udf.described) {
+          applyDescription(udf, apiUdf);
+        }
+      });
+    });
+    await setCachedUdfCategories(connector, undefined, categories);
+  }
+  return categories;
 };
 
 export const findUdf = async (
@@ -246,13 +298,7 @@ huePubSub.subscribe(
     if (foundUdf && !foundUdf.described) {
       const apiUdf = await fetchDescribe(details.connector, foundUdf, details.database);
       if (apiUdf) {
-        if (apiUdf.description) {
-          foundUdf.description = apiUdf.description;
-        }
-        if (apiUdf.signature) {
-          foundUdf.signature = apiUdf.signature;
-        }
-        foundUdf.described = true;
+        applyDescription(foundUdf, apiUdf);
         await setCachedUdfCategories(details.connector, details.database, categories);
         huePubSub.publish(UDF_DESCRIBED_EVENT, {
           connector: details.connector,

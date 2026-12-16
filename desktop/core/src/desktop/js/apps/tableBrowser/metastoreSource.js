@@ -51,7 +51,7 @@ class MetastoreSource {
 
     // When manually changed through dropdown
     this.namespaceChanged = (newNamespace, previousNamespace) => {
-      if (previousNamespace.database() && !this.namespace().database()) {
+      if (!this.hasCatalogs && previousNamespace.database() && !this.namespace().database()) {
         // Try to set the same database by name, if not there it will revert to 'default'
         this.namespace().setDatabaseByName(previousNamespace.database().catalogEntry.name, () => {
           huePubSub.publish('metastore.url.change');
@@ -62,6 +62,10 @@ class MetastoreSource {
     };
 
     this.connector = ko.observable(findEditorConnector(connector => connector.id === this.type));
+
+    // The catalogs of Flink are exposed as namespaces
+    this.hasCatalogs = this.connector()?.dialect === 'flink';
+    this.showNamespaces = this.hasCatalogs || !!window.HAS_MULTI_CLUSTER;
 
     huePubSub.subscribe(ASSIST_DB_PANEL_IS_READY_EVENT, () => {
       this.lastLoadNamespacesDeferred.done(() => {
@@ -204,7 +208,7 @@ class MetastoreSource {
               })
           )
         );
-        this.namespace(this.namespaces()[0]);
+        this.namespace(this.getLastSelectedCatalog() || this.namespaces()[0]);
         this.lastLoadNamespacesDeferred.resolve();
       })
       .catch(this.lastLoadNamespacesDeferred.reject)
@@ -212,6 +216,14 @@ class MetastoreSource {
         this.loading(false);
       });
     return this.lastLoadNamespacesDeferred;
+  }
+
+  getLastSelectedCatalog() {
+    if (this.hasCatalogs) {
+      // Set by the left assist panel, which also follows USE CATALOG in the editor
+      const lastSelected = getFromLocalStorage(`assist_${this.type}.lastSelectedCatalog`);
+      return lastSelected && this.namespaces().find(namespace => namespace.id === lastSelected.id);
+    }
   }
 
   setNamespaceById(namespaceId) {

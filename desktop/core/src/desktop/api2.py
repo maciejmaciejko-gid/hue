@@ -95,7 +95,7 @@ from metadata.catalog_api import (
 )
 from metadata.conf import has_catalog
 from metastore.conf import ALLOW_SAMPLE_DATA_FROM_VIEWS
-from notebook.connectors.base import get_interpreter, Notebook
+from notebook.connectors.base import get_api, get_interpreter, Notebook
 from notebook.management.commands import notebook_setup
 from pig.management.commands import pig_setup
 from search.management.commands import search_setup
@@ -247,6 +247,28 @@ def get_hue_config(request):
   })
 
 
+def _get_flink_catalog_namespaces(request, interface):
+  '''
+  The catalogs of Flink are exposed as namespaces, which are the level above the databases. Returns an empty list for
+  other interfaces or when the catalogs can't be listed.
+  '''
+  try:
+    if get_interpreter(connector_type=interface, user=request.user).get('interface') != 'flink':
+      return []
+    computes = [cluster for cluster in list(get_clusters(request.user).values()) if cluster.get('type') == 'direct']
+    return [{
+        'id': 'catalog_%s' % catalog,
+        'name': catalog,
+        'catalog': catalog,
+        'status': 'CREATED',
+        'computes': computes
+      } for catalog in get_api(request, {'type': interface}).get_catalogs()
+    ]
+  except Exception as e:
+    LOG.warning('Could not list the catalogs of %s: %s' % (interface, e))
+    return []
+
+
 @api_error_handler
 def get_context_namespaces(request, interface):
   '''
@@ -267,6 +289,9 @@ def get_context_namespaces(request, interface):
     ]
     namespaces = [ns for ns in namespaces if ns['computes']]
   else:
+    namespaces = _get_flink_catalog_namespaces(request, interface)
+
+  if not ns_objs and not namespaces:
     # Currently broken if not sent
     clusters = list(get_clusters(request.user).values())
     namespaces.extend([{

@@ -15,6 +15,7 @@
 // limitations under the License.
 
 import * as ko from 'knockout';
+import { escape, escapeRegExp } from 'lodash';
 
 import { CONFIG_REFRESHED_TOPIC } from 'config/events';
 import { filterEditorConnectors } from 'config/hueConfig';
@@ -22,8 +23,10 @@ import componentUtils from 'ko/components/componentUtils';
 import { HUE_DROP_DOWN_COMPONENT } from 'ko/components/ko.dropDown';
 import sqlReferenceRepository from 'sql/reference/sqlReferenceRepository';
 import {
+  canDescribeAllUdfs,
   CLEAR_UDF_CACHE_EVENT,
   DESCRIBE_UDF_EVENT,
+  describeAllUdfs,
   getUdfCategories,
   UDF_DESCRIBED_EVENT
 } from 'sql/reference/sqlUdfRepository';
@@ -50,12 +53,12 @@ const TEMPLATE = `
               }
             "></div>
             <div class="pull-right" style="margin-right: 15px;" data-bind="with: activeConnectorUdfs">
-               <!-- ko ifnot: loading -->
+               <!-- ko ifnot: loading() || describing() -->
                  <a class="inactive-action" href="javascript:void(0)" data-bind="click: refresh" title="${I18n('Refresh')}">
                    <i class="pointer fa fa-refresh"></i>
                  </a>
                <!-- /ko -->
-               <!-- ko if: loading -->
+               <!-- ko if: loading() || describing() -->
                  <i class="fa fa-refresh fa-spin blue"></i>
                <!-- /ko -->
             </div>
@@ -117,10 +120,23 @@ const TEMPLATE = `
   </div>
 `;
 
+// The signatures are shown as HTML when filtering and can contain types like <STRING>
+const highlightSignature = (signature, lowerCaseQuery) => {
+  const index = lowerCaseQuery ? signature.toLowerCase().indexOf(lowerCaseQuery) : -1;
+  if (index === -1) {
+    return escape(signature);
+  }
+  const end = index + lowerCaseQuery.length;
+  return `${escape(signature.slice(0, index))}<b>${escape(signature.slice(index, end))}</b>${escape(
+    signature.slice(end)
+  )}`;
+};
+
 class ConnectorUdfCategories {
   constructor(connector) {
     this.connector = connector;
     this.loading = ko.observable(true);
+    this.describing = ko.observable(false);
     this.initialized = false;
 
     this.label = this.connector.displayName;
@@ -153,7 +169,7 @@ class ConnectorUdfCategories {
             if (udf.name === details.udf.name) {
               udf.loaded(details.udf.described);
               udf.signature(details.udf.signature);
-              udf.signatureMatch(details.udf.signature);
+              udf.signatureMatch(escape(details.udf.signature));
               udf.description(details.udf.description);
               udf.descriptionMatch(details.udf.description);
               udf.loaded(details.udf.described);
@@ -170,31 +186,29 @@ class ConnectorUdfCategories {
         return result;
       }
       const lowerCaseQuery = this.query().toLowerCase();
-      const replaceRegexp = new RegExp('(' + lowerCaseQuery + ')', 'i');
+      const replaceRegexp = new RegExp('(' + escapeRegExp(lowerCaseQuery) + ')', 'i');
       this.categories().forEach(category => {
         category.functions.forEach(fn => {
           if (fn.signature().toLowerCase().indexOf(lowerCaseQuery) === 0) {
             fn.weight = 2;
-            fn.signatureMatch(fn.signature().replace(replaceRegexp, '<b>$1</b>'));
+            fn.signatureMatch(highlightSignature(fn.signature(), lowerCaseQuery));
             fn.descriptionMatch(fn.description());
             result.push(fn);
           } else if (fn.signature().toLowerCase().indexOf(lowerCaseQuery) !== -1) {
             fn.weight = 1;
-            fn.signatureMatch(fn.signature().replace(replaceRegexp, '<b>$1</b>'));
+            fn.signatureMatch(highlightSignature(fn.signature(), lowerCaseQuery));
             fn.descriptionMatch(fn.description());
             result.push(fn);
           } else if (
             fn.description() &&
             fn.description().toLowerCase().indexOf(lowerCaseQuery) !== -1
           ) {
-            fn.signatureMatch(fn.signature());
+            fn.signatureMatch(escape(fn.signature()));
             fn.descriptionMatch(fn.description().replace(replaceRegexp, '<b>$1</b>'));
             fn.weight = 0;
             result.push(fn);
           } else {
-            if (fn.signatureMatch() !== fn.signature()) {
-              fn.signatureMatch(fn.signature());
-            }
+            fn.signatureMatch(escape(fn.signature()));
             if (fn.descriptionMatch() !== fn.description()) {
               fn.descriptionMatch(fn.description());
             }
@@ -223,8 +237,42 @@ class ConnectorUdfCategories {
     this.loading(true);
     huePubSub.publish(CLEAR_UDF_CACHE_EVENT, {
       connector: this.connector,
-      callback: this.getUdfs.bind(this)
+      callback: async () => {
+        await this.getUdfs();
+        await this.describeAll();
+      }
     });
+  }
+
+  async describeAll() {
+    if (!canDescribeAllUdfs(this.connector) || this.describing()) {
+      return;
+    }
+    this.describing(true);
+    try {
+      const described = new Map();
+      (await describeAllUdfs(sqlReferenceRepository, this.connector)).forEach(category => {
+        Object.values(category.functions).forEach(udf => {
+          if (udf.described) {
+            described.set(udf.name, udf);
+          }
+        });
+      });
+      this.categories().forEach(category => {
+        category.functions.forEach(fn => {
+          const udf = described.get(fn.name);
+          if (udf && !fn.loaded()) {
+            fn.signature(udf.signature);
+            fn.signatureMatch(escape(udf.signature));
+            fn.description(udf.description);
+            fn.descriptionMatch(udf.description);
+            fn.loaded(true);
+          }
+        });
+      });
+    } finally {
+      this.describing(false);
+    }
   }
 
   async getUdfs() {
@@ -241,7 +289,7 @@ class ConnectorUdfCategories {
             name: fn.name,
             draggable: fn.draggable,
             signature: ko.observable(fn.signature),
-            signatureMatch: ko.observable(fn.signature),
+            signatureMatch: ko.observable(escape(fn.signature)),
             description: ko.observable(fn.description),
             descriptionMatch: ko.observable(fn.description),
             loaded: ko.observable(fn.described)

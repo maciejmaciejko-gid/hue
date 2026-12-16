@@ -24,6 +24,7 @@ export interface Compute {
 }
 
 export interface Namespace {
+  catalog?: string; // Set when the namespace represents a catalog, i.e. for Flink
   id: string;
   name: string;
   status: string;

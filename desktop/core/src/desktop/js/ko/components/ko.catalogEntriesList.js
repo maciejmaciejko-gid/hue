@@ -199,7 +199,7 @@ const TEMPLATE = `
             <!-- /ko -->
           </a>
         </td>
-        <td class="type-column" data-bind="text: catalogEntry().getType(), attr: { 'title': catalogEntry().getRawType() }"></td>
+        <td class="type-column" data-bind="text: catalogEntry().getDisplayType(), css: { 'nested-type-column': catalogEntry().getDisplayType().indexOf('<') !== -1 }, attr: { 'title': catalogEntry().getDialect() === 'flink' ? catalogEntry().getDisplayType() : catalogEntry().getRawType() }"></td>
         <!-- ko template: 'entries-table-td-description' --><!-- /ko -->
         <td class="sample-column" data-bind="html: firstSample, attr: { 'title': hueUtils.html2text(firstSample()) }"></td>
         <td class="sample-column" data-bind="html: secondSample, attr: { 'title': hueUtils.html2text(secondSample()) }"></td>

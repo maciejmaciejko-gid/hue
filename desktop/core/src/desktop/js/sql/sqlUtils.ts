@@ -290,6 +290,9 @@ export default {
    * Quotes the identifier if needed. By default a dotted identifier is considered as multi-part (e.g. catalog.schema)
    * and each part is quoted separately, set singleIdentifier for names that are a single identifier, like columns or
    * fields of nested types, e.g. the column "a.b" is quoted as `a.b` and not as `a`.`b`.
+   *
+   * For Flink the names of databases, tables and columns are always single identifiers, a dot is part of the name,
+   * e.g. the Elasticsearch index `events.auth.int1`.
    */
   backTickIfNeeded: async (
     connector: Connector,
@@ -316,7 +319,7 @@ export default {
       return identifier;
     }
     // Check for multi-part identifiers (e.g., catalog.schema)
-    if (!singleIdentifier && identifier.includes('.')) {
+    if (!singleIdentifier && connector.dialect !== 'flink' && identifier.includes('.')) {
       // Split the identifier into parts and quote each part separately
       return identifier
         .split('.')

@@ -81,6 +81,102 @@ class TestFlinkApi(TestCase):
     assert mock_client_instance.session_heartbeat.call_count == 1
 
   @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_autocomplete_tables_and_views(self, client_mock):
+    assert self._autocomplete_tables(client_mock, views=['v1']) == [
+      {'name': 't1', 'type': 'Table', 'comment': ''},
+      {'name': 'v1', 'type': 'View', 'comment': ''},
+    ]
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_autocomplete_tables_when_show_views_fails(self, client_mock):
+    assert self._autocomplete_tables(client_mock, views=None) == [
+      {'name': 't1', 'type': 'Table', 'comment': ''},
+      {'name': 'v1', 'type': 'Table', 'comment': ''},
+    ]
+
+  def _api_with_results(self, client_mock, results):
+    client = client_mock.return_value
+    client.create_session.return_value = {'sessionHandle': self.TEST_SESSION_HANDLE}
+    client.info.return_value = {'version': '2.0.0'}
+    client.execute_statement.side_effect = lambda session_handle, statement: {'operationHandle': statement}
+    client.fetch_results.side_effect = lambda session_handle, operation_handle, token=0: {
+      'resultType': 'PAYLOAD',
+      'results': {'data': [{'fields': fields} for fields in results.get(operation_handle, [])]}
+    }
+    return FlinkSqlApi(self.user, interpreter=self.interpreter), client
+
+  def _statements(self, client):
+    return [call.kwargs.get('statement') or call.args[1] for call in client.execute_statement.call_args_list]
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_get_catalogs_default_first(self, client_mock):
+    flink_api, _ = self._api_with_results(client_mock, {
+      'SHOW CATALOGS': [['b'], ['a'], ['main']], 'SHOW CURRENT CATALOG': [['main']]
+    })
+
+    assert flink_api.get_catalogs() == ['main', 'a', 'b']
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_autocomplete_in_catalog(self, client_mock):
+    flink_api, client = self._api_with_results(client_mock, {
+      'SHOW DATABASES IN `cat`': [['db']],
+      'SHOW TABLES IN `cat`.`db`': [['a.b'], ['v']],
+      'SHOW VIEWS IN `cat`.`db`': [['v']],
+      'DESCRIBE `cat`.`db`.`a.b`': [['id', 'INT']],
+    })
+    snippet = {'type': 'flink', 'catalog': 'cat'}
+
+    assert flink_api.autocomplete(snippet)['databases'] == ['db']
+    assert [t['type'] for t in flink_api.autocomplete(snippet, 'db')['tables_meta']] == ['Table', 'View']
+    assert flink_api.autocomplete(snippet, 'db', 'a.b')['columns'] == ['id']
+    assert flink_api.autocomplete(snippet, 'db', 'a.b', 'id')['type'] == 'int'
+    # Browsing doesn't change the catalog of the session
+    client.configure_session.assert_not_called()
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_execute_switches_catalog_only_when_selection_changes(self, client_mock):
+    flink_api, client = self._api_with_results(client_mock, {'SHOW CURRENT CATALOG': [['default_catalog']]})
+
+    def execute(statement, catalog):
+      flink_api.execute({}, {'statement': statement, 'catalog': catalog})
+
+    execute('SELECT 1', 'default_catalog')
+    client.configure_session.assert_not_called()
+
+    execute('SELECT 2', 'cat')
+    client.configure_session.assert_called_once_with(self.TEST_SESSION_HANDLE, 'USE CATALOG `cat`')
+
+    # A USE in the editor isn't reset as the selection is still the same
+    execute('USE CATALOG other', 'cat')
+    execute('SELECT 3', 'cat')
+    execute('SELECT 4', None)
+    assert client.configure_session.call_count == 1
+
+    # Statements on catalogs work also when the selected one is missing
+    execute("/* new */ CREATE CATALOG x WITH ('type'='generic_in_memory')", 'missing')
+    assert client.configure_session.call_count == 1
+    assert self._statements(client).count('SHOW CURRENT CATALOG') == 2
+
+  def _autocomplete_tables(self, client_mock, views):
+    def mock_execute_statement(session_handle, statement):
+      if statement == 'SHOW VIEWS IN `db`' and views is None:
+        raise Exception('SQL parse failed')
+      return {'operationHandle': statement}
+
+    def mock_fetch_results(session_handle, operation_handle, token=0):
+      names = {'SHOW TABLES IN `db`': ['t1', 'v1'], 'SHOW VIEWS IN `db`': views}[operation_handle]
+      return {'resultType': 'PAYLOAD', 'results': {'data': [{'fields': [name]} for name in names]}}
+
+    mock_client_instance = client_mock.return_value
+    mock_client_instance.create_session.return_value = {'sessionHandle': self.TEST_SESSION_HANDLE}
+    mock_client_instance.info.return_value = {'version': '2.0.0'}
+    mock_client_instance.execute_statement.side_effect = mock_execute_statement
+    mock_client_instance.fetch_results.side_effect = mock_fetch_results
+
+    flink_api = FlinkSqlApi(self.user, interpreter=self.interpreter)
+    return flink_api.autocomplete(snippet='dummy', database='db')['tables_meta']
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
   def test_autocomplete_operation_functions(self, client_mock):
     # given: mock interactions
     mock_client_instance = MagicMock()
@@ -217,11 +313,47 @@ class TestFlinkApi(TestCase):
     # then
     mock_client_instance.execute_statement.assert_called_once_with(
       session_handle=self.TEST_SESSION_HANDLE,
-      statement='DESCRIBE FUNCTION EXTENDED test_function'
+      statement='DESCRIBE FUNCTION EXTENDED `test_function`'
     )
     assert autocomplete_result == {
       'function': {'name': 'test_function', 'signature': 'default_catalog.default_db.test_function(values <ANY>...)'}
     }
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_autocomplete_operation_describe_functions(self, client_mock):
+    client = client_mock.return_value
+    client.create_session.return_value = {'sessionHandle': self.TEST_SESSION_HANDLE}
+    client.info.return_value = {'version': '2.0.0'}
+    client.execute_statement.side_effect = lambda session_handle, statement: {'operationHandle': statement}
+    results = {
+      'SHOW FUNCTIONS': [['COALESCE'], ['concat'], ['broken']],
+      'DESCRIBE FUNCTION EXTENDED `COALESCE`': [['kind', 'SCALAR'], ['signature', 'COALESCE(<COMMON>...)']],
+      'DESCRIBE FUNCTION EXTENDED `concat`': [['signature', 'concat(<STRING>...)\nconcat(<BYTES>...)']],
+    }
+    client.fetch_results.side_effect = lambda session, operation, token: {
+      'resultType': 'PAYLOAD', 'results': {'data': [{'fields': fields} for fields in results[operation]]}
+    }
+
+    flink_api = FlinkSqlApi(self.user, interpreter=self.interpreter)
+    flink_api.create_session(lang='flink', properties=None)
+
+    # The function that can't be described is skipped and all the signatures of an overloaded function are kept
+    assert flink_api.autocomplete(snippet={}, operation='describe_functions') == {
+      'functions': [
+        {'name': 'COALESCE', 'signature': 'COALESCE(<COMMON>...)'},
+        {'name': 'concat', 'signature': 'concat(<STRING>...)\nconcat(<BYTES>...)'},
+      ]
+    }
+    assert client.close_statement.call_count == 3
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_quote_function_name(self, client_mock):
+    flink_api = FlinkSqlApi(self.user, interpreter=self.interpreter)
+    flink_api.list_all_functions = False
+    assert flink_api._quote_function_name('LIKE') == '`LIKE`'
+    flink_api.list_all_functions = True
+    assert flink_api._quote_function_name('LIKE') == '`LIKE`'
+    assert flink_api._quote_function_name('cat.my.db.fn') == '`cat`.`my.db`.`fn`'
 
   @patch('notebook.connectors.flink_sql.FlinkSqlClient')
   def test_autocomplete_nested_types(self, client_mock):

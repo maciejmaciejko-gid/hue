@@ -188,7 +188,7 @@ class MetastoreViewModel {
         const params = {
           source_type: this.source().type
         };
-        if (window.HAS_MULTI_CLUSTER) {
+        if (this.source().showNamespaces) {
           params.namespace = this.source().namespace().id;
         }
         if (this.source().namespace().database() && this.source().namespace().database().table()) {
@@ -389,7 +389,7 @@ class MetastoreViewModel {
         search = search.replace('?', '');
         search.split('&').forEach(param => {
           if (param.indexOf('namespace=') === 0) {
-            namespaceId = param.replace('namespace=', '');
+            namespaceId = decodeURIComponent(param.replace('namespace=', ''));
           } else if (param.indexOf('source_type=') === 0) {
             sourceType = param.replace('source_type=', ''); // Keep old links working
           } else if (param.indexOf('source=') === 0) {
@@ -417,7 +417,11 @@ class MetastoreViewModel {
         }
       }
 
-      if (!namespaceId && getFromLocalStorage('contextSelector.lastSelectedNamespace')) {
+      if (
+        !namespaceId &&
+        !this.source().hasCatalogs &&
+        getFromLocalStorage('contextSelector.lastSelectedNamespace')
+      ) {
         namespaceId = getFromLocalStorage('contextSelector.lastSelectedNamespace').id;
       }
 

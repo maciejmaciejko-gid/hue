@@ -23,6 +23,10 @@ export const ASSIST_DB_PANEL_IS_READY_EVENT = 'assist.db.panel.is.ready';
 export const ASSIST_GET_SOURCE_EVENT = 'assist.get.source';
 export const ASSIST_SET_SOURCE_EVENT = 'assist.set.source';
 export const ASSIST_GET_DATABASE_EVENT = 'assist.get.database';
+// Published by the notebook editor for a successful statement, with { connector, statement }
+export const ASSIST_STATEMENT_EXECUTED_EVENT = 'assist.statement.executed';
+// Published when a catalog (Flink) is selected, with { connector, namespace, database }
+export const ASSIST_CATALOG_SELECTED_EVENT = 'assist.catalog.selected';
 export const ASSIST_SET_DATABASE_EVENT = 'assist.set.database';
 export const ASSIST_DB_HIGHLIGHT_EVENT = 'assist.db.highlight';
 export const ASSIST_DOC_HIGHLIGHT_EVENT = 'assist.doc.highlight';

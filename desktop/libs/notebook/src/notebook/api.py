@@ -1034,6 +1034,8 @@ def describe(request, database, table=None, column=None):
   compute = json.loads(request.POST.get('compute', '{}'))
 
   snippet = {'type': source_type, 'connector': connector, 'compute': compute}
+  if request.POST.get('catalog'):
+    snippet['catalog'] = request.POST.get('catalog')
   patch_snippet_for_connector(snippet, user=request.user)
 
   describe = get_api(request, snippet).describe(notebook, snippet, database, table, column=column)

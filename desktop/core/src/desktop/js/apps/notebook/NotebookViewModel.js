@@ -31,6 +31,7 @@ import {
 import { CONFIG_REFRESHED_TOPIC } from 'config/events';
 import { findEditorConnector, getLastKnownConfig } from 'config/hueConfig';
 import { getFromLocalStorage, setInLocalStorage } from 'utils/storageUtils';
+import { ASSIST_CATALOG_SELECTED_EVENT } from 'ko/components/assist/events';
 import huePubSub from 'utils/huePubSub';
 import changeURL from 'utils/url/changeURL';
 import changeURLParameter from 'utils/url/changeURLParameter';
@@ -383,6 +384,16 @@ export default class NotebookViewModel {
       entry => {
         this.withActiveSnippet(activeSnippet => {
           activeSnippet.handleAssistSelection(entry);
+        });
+      },
+      self.huePubSubId
+    );
+
+    huePubSub.subscribe(
+      ASSIST_CATALOG_SELECTED_EVENT,
+      details => {
+        this.withActiveSnippet(activeSnippet => {
+          activeSnippet.handleAssistCatalogSelection(details);
         });
       },
       self.huePubSubId

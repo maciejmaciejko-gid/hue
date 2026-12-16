@@ -613,6 +613,7 @@ export default class SqlExecutable {
       variables: [],
       compute: this.executor.compute(),
       namespace: this.executor.namespace(),
+      catalog: this.executor.namespace()?.catalog,
       database: this.database,
       properties: { settings: [] }
     };

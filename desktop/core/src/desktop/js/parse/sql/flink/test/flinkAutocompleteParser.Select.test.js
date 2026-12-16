@@ -6339,13 +6339,43 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
       });
     });
 
+    it('should suggest fields without the asterisk for "SELECT t.a.arr[1].geo.| FROM db.tbl t"', () => {
+      assertAutoComplete({
+        beforeCursor: 'SELECT t.a.arr[1].geo.',
+        afterCursor: ' FROM db.tbl t',
+        expectedResult: {
+          lowerCase: false,
+          suggestColumns: {
+            source: 'select',
+            identifierChain: [{ name: 'a' }, { name: 'arr', keySet: true }, { name: 'geo' }],
+            tables: [{ identifierChain: [{ name: 'db' }, { name: 'tbl' }] }]
+          }
+        }
+      });
+    });
+
+    it('should suggest fields and the asterisk for "SELECT t.a.geo.| FROM db.tbl t"', () => {
+      assertAutoComplete({
+        beforeCursor: 'SELECT t.a.geo.',
+        afterCursor: ' FROM db.tbl t',
+        expectedResult: {
+          lowerCase: false,
+          suggestKeywords: ['*'],
+          suggestColumns: {
+            source: 'select',
+            identifierChain: [{ name: 'a' }, { name: 'geo' }],
+            tables: [{ identifierChain: [{ name: 'db' }, { name: 'tbl' }] }]
+          }
+        }
+      });
+    });
+
     it('should suggest fields for "SELECT arr[1].| FROM db.tbl"', () => {
       assertAutoComplete({
         beforeCursor: 'SELECT arr[1].',
         afterCursor: ' FROM db.tbl',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['*'],
           suggestColumns: {
             source: 'select',
             identifierChain: [{ name: 'arr', keySet: true }],
@@ -6361,7 +6391,6 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: ' FROM db.tbl',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['*'],
           suggestColumns: {
             source: 'select',
             identifierChain: [{ name: 'm', keySet: true }, { name: 'a' }],

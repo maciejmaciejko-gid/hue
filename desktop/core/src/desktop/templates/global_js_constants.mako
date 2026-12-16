@@ -521,6 +521,7 @@
     'My Profile': '${ _('My Profile') }',
     'Name': '${ _('Name') }',
     'Namespace': '${ _('Namespace') }',
+    'Catalogs': '${ _('Catalogs') }',
     'Namespaces': '${ _('Namespaces') }',
     'New document': '${ _('New document') }',
     'New folder': '${ _('New folder') }',
