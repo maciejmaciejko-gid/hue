@@ -30,7 +30,7 @@ Conventions: `[ ]` optional, `{ a | b }` alternatives, `...` repetition, `'…'`
 - `CREATE`/`ALTER`/`DROP MATERIALIZED TABLE`, `DESCRIBE DATABASE`, `DESCRIBE ... EXTENDED` for tables and
   `LATERAL TABLE(...)` are not supported.
 - Keywords that Flink reserves (e.g. `ARRAY`, `MAP`, `MULTISET`, `ROW`, `UNNEST`, `INTERVAL`, `PRIMARY`,
-  `CONSTRAINT`, `FUNCTION`, `EXECUTE`, `FOR`, `USING`) are reserved here too and need backticks as names. The other
+  `CONSTRAINT`, `FUNCTION`, `EXECUTE`, `FOR`, `OF`, `SYSTEM_TIME`, `USING`) are reserved here too and need backticks as names. The other
   DDL keywords (e.g. `MODEL`, `JOB`, `CATALOG`, `EXTENDED`, `WATERMARK`, `TEMPORARY`, `ADD`, `RENAME`, `REPLACE`,
   `DISTRIBUTION`, `KEY`, `USER`, `FIRST`, `METADATA`, `LANGUAGE`, `DAY`, `SECOND`) remain usable as identifiers, see
   `NonReservedKeyword` in the grammar files.
@@ -57,6 +57,7 @@ Conventions: `[ ]` optional, `{ a | b }` alternatives, `...` repetition, `'…'`
 | `jison/sql_nested_types.jison`             | nested types in queries (element access, constructors, `UNNEST`, `CAST`)                                                                |
 | `jison/sql_interval.jison`                 | interval literals                                                                                                                       |
 | `jison/sql_window_tvf.jison`               | window table-valued functions                                                                                                           |
+| `jison/sql_system_time.jison`              | lookup and temporal joins (`FOR SYSTEM_TIME AS OF`), timestamp literals                                                                 |
 
 Regenerate the parsers with `node generateParsers.js flinkAutocompleteParser flinkSyntaxParser` in `tools/jison`.
 
@@ -288,3 +289,21 @@ need parentheses (`PARTITION BY a, b, DESCRIPTOR(ts)` is ambiguous for the parse
 Autocomplete suggests the function names after `TABLE(`, tables after `TABLE`, `DESCRIPTOR`, the columns of the table
 in `DESCRIPTOR(...)` and `PARTITION BY`, and `INTERVAL` for the sizes. Outside of the function the columns of the table
 are suggested together with the window columns `window_start`, `window_end` and `window_time`.
+
+## Lookup joins and temporal joins
+
+```sql
+SELECT ... FROM left_table [ [AS] alias ]
+  [ LEFT ] JOIN [db_name.]table_name FOR SYSTEM_TIME AS OF <time> [ [AS] alias ] ON <join_condition>
+
+-- time travel, for catalogs that support it
+SELECT ... FROM [db_name.]table_name FOR SYSTEM_TIME AS OF TIMESTAMP '2024-01-01 00:00:00' [ [AS] alias ]
+```
+
+The alias has to come after the clause, `table_name AS alias FOR SYSTEM_TIME ...` is reported as a syntax error as Flink
+rejects it too. `SYSTEM_TIME` and `OF` are reserved keywords.
+
+Autocomplete suggests `FOR SYSTEM_TIME AS OF` after a joined table without an alias. After `AS OF` the columns of the
+tables before the join are suggested, as `<time>` has to be a time attribute of the left side. The joined table and its
+alias are available everywhere else in the query. The parser doesn't check whether the column is a time attribute or
+whether the connector of the table supports lookups.

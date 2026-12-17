@@ -307,6 +307,24 @@ const initSqlParser = function (parser) {
     }
   };
 
+  // Lookup joins, "JOIN tbl FOR SYSTEM_TIME AS OF ...", the clause has to be before the alias
+  const suggestSystemTimeForJoin = function () {
+    const { suggestJoinConditions, suggestKeywords } = parser.yy.result;
+    const tablePrimaries = suggestJoinConditions?.prependOn && suggestJoinConditions.tablePrimaries;
+    const joined = tablePrimaries?.[tablePrimaries.length - 1];
+    if (
+      suggestKeywords &&
+      joined?.identifierChain &&
+      !joined.alias &&
+      !joined.systemTime &&
+      !joined.windowTvf
+    ) {
+      parser.suggestKeywords(
+        suggestKeywords.concat({ value: 'FOR SYSTEM_TIME AS OF', weight: 2.9 })
+      );
+    }
+  };
+
   parser.suggestJoins = function (details) {
     parser.yy.result.suggestJoins = details || {};
   };
@@ -1490,6 +1508,7 @@ const initSqlParser = function (parser) {
       }
     }
     try {
+      suggestSystemTimeForJoin();
       linkTablePrimaries();
       parser.commitLocations();
       // Clean up and prioritize

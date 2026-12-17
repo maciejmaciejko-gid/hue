@@ -407,7 +407,9 @@
       hueConfigUpdated(clusterConfig: HueConfig): void {
         const items: SidebarItem[] = [];
 
-        this.hueVersion = clusterConfig?.hue_version || null;
+        this.hueVersion = clusterConfig?.hue_version
+          ? `${clusterConfig.hue_version} Flink Edition`
+          : null;
         this.imgVersion = clusterConfig?.img_version || null;
         this.warehouseName = clusterConfig?.vw_name || null;
 

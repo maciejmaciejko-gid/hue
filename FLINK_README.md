@@ -22,6 +22,7 @@ The full syntax supported by the editor is described in
 | ----------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
 | write Flink DDL (`WATERMARK`, `METADATA`, `DISTRIBUTED BY`) | generic grammar without the Flink-specific syntax      | suggestions and validation based on the Flink 2.2 syntax                                         |
 | use the `TUMBLE`, `HOP`, `CUMULATE` and `SESSION` windows   | not supported                                          | suggestions for the arguments and for the `window_start`, `window_end` and `window_time` columns |
+| join a stream with a lookup table (`FOR SYSTEM_TIME AS OF`) | reported as a syntax error                             | suggestions for the clause, the time column and the alias of the lookup table                    |
 | drill down into `ROW`, `ARRAY` and `MAP`                    | no nested fields                                       | fields are suggested at any level, e.g. `a.info.items[1].geo.`                                   |
 | use a CTE column with a nested type                         | no fields after the alias                              | `s.alt_1.` suggests the fields of the source type                                                |
 | see the full type of a column                               | only `row`                                             | the full type, formatted with indentation on hover                                               |
@@ -45,6 +46,8 @@ The Flink parser has its own DDL and DML grammar instead of the shared generic o
   table clauses `DISTRIBUTED BY`, `PARTITIONED BY`, `WITH (…)` and `LIKE`.
 - `INSERT INTO` / `INSERT OVERWRITE` and `EXECUTE STATEMENT SET`.
 - `SHOW …` and `DESCRIBE …`, including `SHOW TABLES IN catalog.database`.
+- Lookup and temporal joins: `JOIN tbl FOR SYSTEM_TIME AS OF o.proc_time AS t ON …`. The clause is suggested after the
+  joined table, followed by the columns of the left side of the join.
 - Data types: `ROW<>`, `ARRAY<>`, `MAP<>`, `MULTISET<>`, `TIMESTAMP_LTZ`, `INTERVAL`.
 - Words that Flink doesn't reserve (e.g. `model`, `job`, `catalog`, `watermark`) can be used as regular names.
 
@@ -57,6 +60,14 @@ CREATE TABLE orders (
   WATERMARK FOR ts AS ts - INTERVAL '5' SECOND,
   PRIMARY KEY (id) NOT ENFORCED
 ) WITH ('connector' = 'upsert-kafka');
+```
+
+**Use case:** enrich a stream with the current values of a lookup table.
+
+```sql
+SELECT o.id, c.country
+FROM orders AS o
+JOIN customers FOR SYSTEM_TIME AS OF o.proc_time AS c ON o.customer_id = c.id;
 ```
 
 ### 2. Time windows

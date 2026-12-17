@@ -133,6 +133,7 @@
 'MULTISET'                                 { return 'MULTISET'; }
 'NOT'                                      { return 'NOT'; }
 'NULL'                                     { return 'NULL'; }
+'OF'                                       { return 'OF'; }
 'ON'                                       { return 'ON'; }
 'OPTION'                                   { return 'OPTION'; }
 'OPTIONS'                                  { return 'OPTIONS'; }
@@ -174,6 +175,7 @@
 'STATEMENT'                                { return 'STATEMENT'; }
 'STRING'                                   { return 'STRING'; }
 'SYSTEM'                                   { return 'SYSTEM'; }
+'SYSTEM_TIME'                              { return 'SYSTEM_TIME'; }
 'TABLE'                                    { return 'TABLE'; }
 'TABLES'                                   { return 'TABLES'; }
 'TEMPORARY'                                { return 'TEMPORARY'; }
