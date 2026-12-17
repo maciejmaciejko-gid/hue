@@ -19,7 +19,12 @@ import json
 import logging
 import posixpath
 import re
+import threading
 import time
+from collections import defaultdict
+from contextlib import contextmanager
+
+from django.db import transaction
 
 from desktop.auth.backend import rewrite_user
 from desktop.lib.i18n import force_unicode
@@ -27,6 +32,7 @@ from desktop.lib.rest.http_client import HttpClient, RestException
 from desktop.lib.rest.resource import Resource
 from notebook.connectors.base import Api, QueryError
 from notebook.connectors.flink_sql_types import extract_nested_type, FlinkTypeParseError, parse_column
+from useradmin.models import UserProfile
 
 LOG = logging.getLogger()
 
@@ -44,7 +50,13 @@ LEADING_COMMENTS = r'^(?:\s|--[^\n]*\n|/\*[^*]*\*+(?:[^/*][^*]*\*+)*/)*'
 CATALOG_STATEMENT_REGEX = re.compile(
   LEADING_COMMENTS + r'(?:(?:CREATE|DROP|ALTER|USE|SHOW|DESCRIBE|DESC)\s+(?:CREATE\s+)?CATALOGS?|SET|RESET)\b',
   re.IGNORECASE)
-USE_STATEMENT_REGEX = re.compile(LEADING_COMMENTS + r'USE\b', re.IGNORECASE)
+# Statements that don't depend on the current database, they have to work also when the selected one doesn't exist (anymore)
+DATABASE_STATEMENT_REGEX = re.compile(
+  LEADING_COMMENTS + r'(?:(?:CREATE|DROP|ALTER|SHOW|DESCRIBE|DESC)\s+(?:CREATE\s+)?DATABASES?|USE)\b', re.IGNORECASE)
+# How long to wait for the Gateway to start a submitted statement
+STATEMENT_START_TIMEOUT_SEC = 60
+# One lock per Gateway session, for the databases without row locks (SQLite)
+SESSION_LOCKS = defaultdict(threading.Lock)
 
 
 def query_error_handler(func):
@@ -123,25 +135,40 @@ class FlinkSqlApi(Api):
     if self.user.profile.data.get(session_key):
       return self.user.profile.data[session_key]
 
+  def _update_profile_data(self, update):
+    # The profile of the request might be outdated, saving it would undo the changes of the concurrent requests. That's why
+    # only the data changed by the given function is written, on top of the current content of the database.
+    self.user = rewrite_user(self.user)
+
+    with transaction.atomic():
+      profile = UserProfile.objects.select_for_update().get(pk=self.user.profile.pk)
+      data = profile.data
+      update(data)
+      profile.json_data = json.dumps(data)
+      profile.save(update_fields=['json_data'])
+
+    self.user.profile.json_data = profile.json_data
+
   def _set_session_info_to_user(self, session_info):
-    self.user = rewrite_user(self.user)
-    session_key = self._get_session_key()
-
-    self.user.profile.update_data({session_key: session_info})
-    self.user.profile.save()
-
-  def _remove_session_info_from_user(self):
-    self.user = rewrite_user(self.user)
     session_key = self._get_session_key()
     operation_token_key = self._get_operation_token_key()
 
-    if self.user.profile.data.get(session_key):
-      json_data = self.user.profile.data
-      json_data.pop(session_key)
-      json_data.pop(operation_token_key)
-      self.user.profile.json_data = json.dumps(json_data)
+    def update(data):
+      data[session_key] = session_info
+      # The operations belong to the previous session
+      data.pop(operation_token_key, None)
 
-    self.user.profile.save()
+    self._update_profile_data(update)
+
+  def _remove_session_info_from_user(self):
+    session_key = self._get_session_key()
+    operation_token_key = self._get_operation_token_key()
+
+    def update(data):
+      data.pop(session_key, None)
+      data.pop(operation_token_key, None)
+
+    self._update_profile_data(update)
 
   def _get_operation_token_key(self):
     return OPERATION_TOKEN % {
@@ -157,36 +184,21 @@ class FlinkSqlApi(Api):
       return self.user.profile.data[operation_token_key][operation_handle]
 
   def _set_operation_info_to_user(self, operation_handle, user_data):
-    self.user = rewrite_user(self.user)
     operation_token_key = self._get_operation_token_key()
 
-    json_data = self.user.profile.data
-
-    if self.user.profile.data.get(operation_token_key) is None:
-      json_data[operation_token_key] = {}
-
-    if json_data[operation_token_key].get(operation_handle) is None:
-      json_data[operation_token_key][operation_handle] = user_data
-    else:
-      json_data[operation_token_key][operation_handle].update(user_data)
-    self.user.profile.update_data(json_data)
-
-    self.user.profile.save()
+    self._update_profile_data(
+      lambda data: data.setdefault(operation_token_key, {}).setdefault(operation_handle, {}).update(user_data))
 
   def _remove_operation_info_from_user(self, operation_handle):
     self.user = rewrite_user(self.user)
     operation_token_key = self._get_operation_token_key()
 
-    if self.user.profile.data.get(operation_token_key):
-      json_data = self.user.profile.data
-      # Already removed for a failed statement and never added for the sample data
-      json_data[operation_token_key].pop(operation_handle, None)
-      self.user.profile.json_data = json.dumps(json_data)
-
-    self.user.profile.save()
+    # Already removed for a failed or cancelled statement and never added for the sample data
+    if operation_handle in self.user.profile.data.get(operation_token_key, {}):
+      self._update_profile_data(lambda data: data.get(operation_token_key, {}).pop(operation_handle, None))
 
   def _get_session(self):
-    session = self._get_session_info_from_user()
+    session = saved_session = self._get_session_info_from_user()
 
     if not session:
       session = self._create_session()
@@ -199,9 +211,21 @@ class FlinkSqlApi(Api):
       else:
         raise e
 
-    self._set_session_info_to_user(session)
+    if session is not saved_session:
+      self._set_session_info_to_user(session)
 
     return session
+
+  @contextmanager
+  def _session_lock(self):
+    # The session is shared by all the editors of the user, so no other statement can be started between the USE and the
+    # statement that depends on it. The row lock works across the Hue processes and is kept until the end of the request,
+    # it has to be taken first, as the request might already have it.
+    self.user = rewrite_user(self.user)
+    with transaction.atomic():
+      UserProfile.objects.select_for_update().get(pk=self.user.profile.pk)
+      with SESSION_LOCKS[self._get_session_key()]:
+        yield
 
   def _create_session(self):
     session = self.db.create_session()
@@ -221,16 +245,15 @@ class FlinkSqlApi(Api):
 
     statement = snippet['statement'].strip().rstrip(';')
 
-    if not CATALOG_STATEMENT_REGEX.match(statement):
-      self._apply_selected_database(session, get_catalog(snippet), snippet.get('database'))
+    with self._session_lock():
+      if not CATALOG_STATEMENT_REGEX.match(statement):
+        self._use_selected_database(session, get_catalog(snippet), snippet.get('database'), statement)
 
-    if USE_STATEMENT_REGEX.match(statement) and session.pop('selected_database', None):
-      # The session is shared by all the editors of the user, so the next statement has to set the catalog and database
-      self._set_session_info_to_user(session)
+      # TODO: Operations such as add, alter, create, drop, use, load, unload can be executed using simple path via
+      # /sessions/:session_handle/configure-session
+      operation_handle = self.db.execute_statement(session_handle=session_handle, statement=statement)
+      self._wait_for_start(session_handle, operation_handle['operationHandle'])
 
-    # TODO: Operations such as add, alter, create, drop, use, load, unload can be executed using simple path via
-    # /sessions/:session_handle/configure-session
-    operation_handle = self.db.execute_statement(session_handle=session_handle, statement=statement)
     self._set_operation_info_to_user(operation_handle['operationHandle'], {'token': 0})
 
     return {
@@ -238,25 +261,48 @@ class FlinkSqlApi(Api):
       'guid': operation_handle['operationHandle'],
     }
 
-  def _apply_selected_database(self, session, catalog, database):
-    # Switches the session to the catalog and database selected in the UI, unless they're already the current ones
-    if not catalog or session.get('selected_database') == [catalog, database]:
+  def _use_selected_database(self, session, catalog, database, statement):
+    # Switches the session to the catalog and database selected in the UI. It's done for every statement, because the
+    # session is shared and its current database could have been changed by another editor.
+    if not catalog:
       return
 
-    selected = [catalog, database]
     if database:
       try:
         self._use_database(session, catalog, database)
+        return
       except Exception as e:
-        # The selected database might not exist anymore, it's tried again for the next statement
-        LOG.warning('Could not use the database %s: %s' % (quote_path(catalog, database), e))
-        database = selected = None
+        if not DATABASE_STATEMENT_REGEX.match(statement):
+          # The statement would run in another database
+          LOG.warning('Could not use the database %s: %s' % (quote_path(catalog, database), e))
+          raise QueryError('The statement was not executed, could not use the selected database %s: %s' % (
+            quote_path(catalog, database), self._get_error_message(e)))
 
-    if not database and self._show_current_catalog(session) != catalog:
+    if self._show_current_catalog(session) != catalog:
       self._use_catalog(session, catalog)
 
-    session['selected_database'] = selected
-    self._set_session_info_to_user(session)
+  def _get_error_message(self, error):
+    # A RestException has the JSON response in the middle of its message
+    message = force_unicode(str(error))
+    try:
+      errors = json.JSONDecoder().raw_decode(message, message.index('{"errors"'))[0]['errors']
+      causes = [line for line in errors[-1].splitlines() if line.startswith('Caused by:')]
+      return causes[-1] if causes else errors[-1]
+    except (ValueError, LookupError):
+      return message
+
+  def _wait_for_start(self, session_handle, operation_handle):
+    # The Gateway queues the submitted statements. Once started, a statement isn't affected by the next USE.
+    deadline = time.time() + STATEMENT_START_TIMEOUT_SEC
+    try:
+      while self.db.fetch_status(session_handle, operation_handle).get('status') in ('INITIALIZED', 'PENDING'):
+        if time.time() > deadline:
+          LOG.warning('Operation %s has not been started in %s s' % (operation_handle, STATEMENT_START_TIMEOUT_SEC))
+          return
+        time.sleep(0.02)
+    except Exception as e:
+      # The statement is already submitted, its errors are handled by check_status
+      LOG.warning('Could not check if the operation %s has been started: %s' % (operation_handle, e))
 
   def _show_current_catalog(self, session):
     operation_handle = self.db.execute_statement(session_handle=session['id'], statement='SHOW CURRENT CATALOG')
@@ -508,9 +554,12 @@ class FlinkSqlApi(Api):
 
     try:
       self.db.close_statement(session['id'], operation_handle)
+      self._remove_operation_info_from_user(operation_handle)
     except Exception as e:
       message = force_unicode(str(e)).lower()
       LOG.debug(message)
+      if self._is_missing_operation(e):
+        self._remove_operation_info_from_user(operation_handle)
 
     return {'status': 0}
 
@@ -526,12 +575,17 @@ class FlinkSqlApi(Api):
       else:
         return {'status': -1}  # missing operation ids
     except Exception as e:
-      if 'does not exist in current session:' in str(e):
+      if self._is_missing_operation(e):
+        self._remove_operation_info_from_user(statement_id)
         return {'status': -1}  # skipped
       else:
         raise e
 
     return {'status': 0}
+
+  def _is_missing_operation(self, error):
+    message = str(error)
+    return 'does not exist in current session:' in message or 'Can not find the submitted operation' in message
 
   def close_session(self, session):
     if self._get_session_info_from_user():

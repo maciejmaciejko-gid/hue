@@ -21,6 +21,7 @@ import pytest
 from django.test import TestCase
 
 from desktop.lib.django_test_util import make_logged_in_client
+from notebook.connectors.base import QueryError
 from notebook.connectors.flink_sql import CATALOG_STATEMENT_REGEX, FlinkSqlApi
 from notebook.connectors.flink_sql_types import FlinkTypeParseError, parse_column
 from useradmin.models import User
@@ -147,14 +148,12 @@ class TestFlinkApi(TestCase):
     execute('SELECT 2', 'cat')
     client.configure_session.assert_called_once_with(self.TEST_SESSION_HANDLE, 'USE CATALOG `cat`')
 
-    # The same selection isn't checked again
-    execute('SELECT 3', 'cat')
-    execute('SELECT 4', None)
+    # Nothing is selected
+    execute('SELECT 3', None)
     assert client.configure_session.call_count == 1
 
-    # A USE may have changed the catalog for the other editors
-    execute('USE CATALOG other', 'cat')
-    execute('SELECT 5', 'cat')
+    # Another editor may have changed the catalog
+    execute('SELECT 4', 'cat')
     assert client.configure_session.call_count == 2
 
     # Statements on catalogs work also when the selected one is missing
@@ -452,14 +451,93 @@ class TestFlinkApi(TestCase):
       return [call[0][1] for call in client.configure_session.call_args_list]
 
     assert run('SELECT 1', 'x') == ['USE `a`.`x`']
-    assert run('SELECT 1', 'x') == []
-    assert run('SELECT 1', 'y.z') == ['USE `a`.`y.z`']
-    assert run('USE x', 'y.z') == []
+    # Another editor might have changed the database in the meantime
     assert run('SELECT 1', 'x') == ['USE `a`.`x`']
-    # The statement is executed and the database is tried again
-    assert run('SELECT 1', 'gone') == ['USE `a`.`gone`']
-    assert run('SELECT 1', 'gone') == ['USE `a`.`gone`']
+    assert run('SELECT 1', 'y.z') == ['USE `a`.`y.z`']
+    assert run('USE x', 'y.z') == ['USE `a`.`y.z`']
     assert run('SHOW CATALOGS', 'x') == []
+
+    # The statement must not run in another database
+    client.execute_statement.reset_mock()
+    with pytest.raises(QueryError, match='`a`.`gone`.*does not exist'):
+      run('INSERT INTO t SELECT 1', 'gone')
+    client.execute_statement.assert_not_called()
+
+    for statement in ('CREATE DATABASE gone', '-- x\nSHOW DATABASES', 'SHOW CREATE DATABASE x', 'USE x'):
+      assert run(statement, 'gone') == ['USE `a`.`gone`']
+      assert self._statements(client)[-1] == statement
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_error_of_the_selected_database(self, client_mock):
+    flink_api, client = self._api_with_results(client_mock, {})
+    flink_api.create_session()
+    client.configure_session.side_effect = Exception(
+      '500 Server Error for url: http://gateway\n{"errors":["Internal server error.",'
+      '"<Exception on server side:\\nSqlGatewayException: Failed\\n\\tat A\\nCaused by: No database x\\n\\tat B"]} (error 500)')
+
+    with pytest.raises(QueryError) as error:
+      flink_api.execute({}, {'statement': 'SELECT 1', 'catalog': 'a', 'database': 'x'})
+    assert error.value.message == (
+      'The statement was not executed, could not use the selected database `a`.`x`: Caused by: No database x')
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_execute_waits_until_the_statement_is_started(self, client_mock):
+    flink_api, client = self._api_with_results(client_mock, {})
+    client.fetch_status.side_effect = [{'status': 'PENDING'}, {'status': 'PENDING'}, {'status': 'RUNNING'}]
+
+    flink_api.execute({}, {'statement': 'SELECT 1'})
+    assert client.fetch_status.call_count == 3
+
+    client.fetch_status.side_effect = Exception('timeout')
+    assert flink_api.execute({}, {'statement': 'SELECT 2'})['guid'] == 'SELECT 2'
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_concurrent_requests_keep_the_changes_of_each_other(self, client_mock):
+    flink_api, _ = self._api_with_results(client_mock, {})
+    flink_api.create_session()
+
+    # The profile is loaded before the other request changes it
+    other_api = FlinkSqlApi(User.objects.get(username='hue_test'), interpreter=self.interpreter)
+    other_api.create_session()
+    flink_api.execute({}, {'statement': 'SELECT 1'})
+    other_api.execute({}, {'statement': 'SELECT 2'})
+    flink_api.cancel({}, {'result': {'handle': {'guid': 'SELECT 1'}}})
+    other_api.create_session()
+
+    assert self._saved_operations() == {'SELECT 2': {'token': 0}}
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_operation_info_is_removed(self, client_mock):
+    flink_api, client = self._api_with_results(client_mock, {})
+    snippet = {'result': {'handle': {'guid': 'SELECT 1'}}}
+
+    def execute():
+      flink_api.execute({}, {'statement': 'SELECT 1'})
+      assert self._saved_operations() == {'SELECT 1': {'token': 0}}
+
+    execute()
+    flink_api.cancel({}, snippet)
+    assert self._saved_operations() == {}
+
+    execute()
+    client.close_statement.side_effect = Exception('Can not find the submitted operation in the OperationManager')
+    assert flink_api.close_statement({}, snippet) == {'status': -1}
+    assert self._saved_operations() == {}
+
+    # The operation might still be running
+    execute()
+    client.close_statement.side_effect = Exception('Connection refused')
+    flink_api.cancel({}, snippet)
+    assert self._saved_operations() == {'SELECT 1': {'token': 0}}
+
+    # The session has expired
+    client.session_heartbeat.side_effect = Exception("Session '%s' does not exist" % self.TEST_SESSION_HANDLE)
+    client.create_session.return_value = {'sessionHandle': 'new'}
+    flink_api.create_session()
+    assert self._saved_operations() == {}
+
+  def _saved_operations(self):
+    return User.objects.get(username='hue_test').userprofile.data.get('hue_test-flink-operation-token', {})
 
   @patch('notebook.connectors.flink_sql.FlinkSqlClient')
   def test_close_statement_without_operation_info(self, client_mock):

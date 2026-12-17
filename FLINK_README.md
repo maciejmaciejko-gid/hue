@@ -129,7 +129,8 @@ suggestions for that table disappeared.
 - The left panel has a catalog level above the databases. Clicking a catalog switches both the panel and the editor, and
   the next query runs in the selected catalog.
 - The selected catalog and database are shown above the editor. A query always runs in this catalog and database, also
-  after `USE` has been run in another tab.
+  after `USE` has been run in another tab. If the selected database can't be used, the query isn't executed and the editor
+  shows an error.
 - The database can be selected in the panel or above the editor, there is no need to run `USE`.
 - The panel follows the statements run in the editor: `USE CATALOG a`, `USE a.b`, `USE b`, `CREATE CATALOG` and
   `DROP CATALOG`.
