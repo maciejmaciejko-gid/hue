@@ -267,10 +267,9 @@ export interface SqlAnalyzerMeta extends TimestampedData {
 }
 
 /**
- * The reason getSample() is rejected with when the sample of a view is only fetched on request, i.e. with the
- * refreshCache option
+ * The reason getSample() is rejected with when the sample is only fetched on request, i.e. with the refreshCache option
  */
-export const VIEW_SAMPLE_ON_REQUEST = 'view.sample.on.request';
+export const SAMPLE_ON_REQUEST = 'sample.on.request';
 
 const cachedOnly = (options?: CatalogGetOptions): boolean => !!(options && options.cachedOnly);
 
@@ -523,17 +522,21 @@ export default class DataCatalogEntry {
   private reloadSample(
     options?: ReloadOptions & { operation?: string }
   ): CancellablePromise<Sample> {
-    this.samplePromise = new CancellablePromise<Sample>(async (resolve, reject) => {
+    const samplePromise = new CancellablePromise<Sample>(async (resolve, reject) => {
       try {
         this.sample = await fetchSample({ ...options, entry: this });
         resolve(this.sample);
       } catch (err) {
+        if (this.getDialect() === 'flink' && this.samplePromise === samplePromise) {
+          this.samplePromise = undefined; // To be able to request it again
+        }
         reject(err || 'Fetch failed');
         return;
       }
       this.saveLater();
     });
-    return applyCancellable(this.samplePromise, options);
+    this.samplePromise = samplePromise;
+    return applyCancellable(samplePromise, options);
   }
 
   /**
@@ -591,7 +594,7 @@ export default class DataCatalogEntry {
       } catch {}
 
       if (cachedOnly(options) || parentOnly) {
-        reject();
+        reject(parentOnly ? SAMPLE_ON_REQUEST : undefined);
       } else {
         const reloadPromise = this.reloadSample(options);
         try {
@@ -605,10 +608,12 @@ export default class DataCatalogEntry {
   }
 
   /**
-   * Gets the sample of a table, or a field in it. It's rejected for views unless the view has been sampled already.
+   * Gets the sample of a Flink table or view, or a field in it. Sampling starts a job, so unless it's automatic, only a
+   * sample that has been fetched already is returned.
    */
-  private getSampleUnlessView(
-    options?: CatalogGetOptions & { operation?: string }
+  private getFlinkSample(
+    autoSample: { tables: boolean; views: boolean },
+    options?: CatalogGetOptions
   ): CancellablePromise<Sample> {
     const promise = new CancellablePromise<Sample>(async (resolve, reject, onCancel) => {
       let cancelled = false;
@@ -618,31 +623,29 @@ export default class DataCatalogEntry {
         samplePromise?.cancel();
       });
       try {
-        const viewEntry = await this.findView();
+        let auto = autoSample.tables;
+        if (autoSample.tables !== autoSample.views) {
+          auto = (await this.findView()) ? autoSample.views : autoSample.tables;
+        }
         if (cancelled) {
           reject();
           return;
         }
-        if (viewEntry && !(this.isColumn() && viewEntry.samplePromise)) {
-          reject(VIEW_SAMPLE_ON_REQUEST);
+        if (this.samplePromise) {
+          samplePromise = applyCancellable(this.samplePromise, options);
+        } else if (this.isColumn()) {
+          samplePromise = this.getColumnSample(options, !auto);
+        } else if (auto) {
+          samplePromise = this.reloadSample(options);
+        } else {
+          reject(SAMPLE_ON_REQUEST);
           return;
         }
-        if (this.isColumn() && !this.samplePromise) {
-          samplePromise = this.getColumnSample(options, !!viewEntry);
-        } else {
-          samplePromise = this.samplePromise || this.reloadSample(options);
-        }
-        try {
-          resolve(await samplePromise);
-        } catch (err) {
-          if (viewEntry) {
-            this.samplePromise = undefined; // Not in the sample of the view
-            reject(VIEW_SAMPLE_ON_REQUEST);
-          } else {
-            reject(err);
-          }
-        }
+        resolve(await samplePromise);
       } catch (err) {
+        if (samplePromise && this.samplePromise === samplePromise) {
+          this.samplePromise = undefined; // To be able to fetch it later
+        }
         reject(err);
       }
     });
@@ -1867,9 +1870,8 @@ export default class DataCatalogEntry {
     }
   ): CancellablePromise<Sample> {
     const viewSamplesAllowed = !!getLastKnownConfig()?.hue_config?.allow_sample_data_from_views;
-    // Sampling a Flink view starts the job behind it, this is only done when explicitly requested
-    const viewSampleOnRequest = this.getDialect() === 'flink' && !viewSamplesAllowed;
-    if (this.isView() && !viewSamplesAllowed && !viewSampleOnRequest) {
+    const isFlink = this.getDialect() === 'flink'; // Has its own options for the automatic samples
+    if (this.isView() && !viewSamplesAllowed && !isFlink) {
       return CancellablePromise.reject();
     }
 
@@ -1878,15 +1880,23 @@ export default class DataCatalogEntry {
     }
 
     if (
-      viewSampleOnRequest &&
+      isFlink &&
       !this.isTemporary &&
       this.path.length > 1 &&
-      !this.samplePromise &&
       !options?.refreshCache &&
       !cachedOnly(options) &&
       (options?.operation || 'default') === 'default'
     ) {
-      return this.getSampleUnlessView(options);
+      const properties = this.getConnector().dialect_properties;
+      const autoSample = {
+        tables: !!properties?.auto_sample_tables,
+        views: !!properties?.auto_sample_views
+      };
+      if (!autoSample.tables || !autoSample.views) {
+        return this.samplePromise
+          ? applyCancellable(this.samplePromise, options)
+          : this.getFlinkSample(autoSample, options);
+      }
     }
     // This prevents caching of any non-standard sample queries, i.e. DISTINCT etc.
     if (options && options.operation && options.operation !== 'default') {

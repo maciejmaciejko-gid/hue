@@ -688,7 +688,7 @@ ${ components.menubar(is_embeddable) }
   <!-- /ko -->
   <!-- ko if: loaded() && onRequest() -->
   <div class="empty-message">
-    ${ _('The sample of a view is only loaded on request.') }
+    ${ _('The sample is only loaded on request.') }
     <a href="javascript: void(0);" data-bind="click: refresh"><i class="fa fa-refresh"></i> ${ _('Refresh') }</a>
   </div>
   <!-- /ko -->

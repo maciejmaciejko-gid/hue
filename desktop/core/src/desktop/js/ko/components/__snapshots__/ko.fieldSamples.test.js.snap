@@ -92,7 +92,8 @@ exports[`ko.fieldSamples.js should render component 1`] = `
     <!-- ko if: filteredColumnSamples().length === 0 -->
     <tbody>
     <tr>
-      <!-- ko ifnot: hasErrors --><!-- /ko -->
+      <!-- ko if: !hasErrors() && notRequested() --><!-- /ko -->
+      <!-- ko if: !hasErrors() && !notRequested() --><!-- /ko -->
       <!-- ko if: hasErrors -->
       <td style="font-style: italic;">Error loading samples</td>
       <!-- /ko -->

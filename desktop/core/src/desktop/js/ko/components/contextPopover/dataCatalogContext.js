@@ -108,7 +108,7 @@ class DataCatalogContext {
     const catalogEntry = self.catalogEntry();
     catalogEntry.clearCache({ cascade: true }).finally(() => {
       if (catalogEntry.getDialect() === 'flink' && catalogEntry.path.length > 1) {
-        // An explicit refresh also loads the sample of a view, see DataCatalogEntry.getSample()
+        // An explicit refresh also loads the sample, see DataCatalogEntry.getSample()
         catalogEntry.getSample({ refreshCache: true, silenceErrors: true }).catch(() => {});
       }
       self.load();

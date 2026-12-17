@@ -24,7 +24,7 @@ import DataCatalogEntry, {
   Sample,
   TableAnalysis,
   TableSourceMeta,
-  VIEW_SAMPLE_ON_REQUEST
+  SAMPLE_ON_REQUEST
 } from 'catalog/DataCatalogEntry';
 import { Compute, Connector, Namespace } from 'config/types';
 import * as CatalogApi from './api';
@@ -376,8 +376,12 @@ describe('DataCatalogEntry.ts', () => {
     });
   });
 
-  describe('getSample for Flink views', () => {
+  describe('getSample for Flink', () => {
     const flink = { ...connectorOne, id: 'flinkSamples', dialect: 'flink' } as Connector;
+    const onlyTables = { auto_sample_tables: true, auto_sample_views: false };
+    const onlyViews = { auto_sample_tables: false, auto_sample_views: true };
+    const both = { auto_sample_tables: true, auto_sample_views: true };
+    const entries = ['v', 'v.col', 'v.col.nested', 't', 't.col', 't.col.nested'];
     let sampleSpy: jest.SpyInstance;
 
     const getFlinkEntry = (path: string) =>
@@ -409,15 +413,19 @@ describe('DataCatalogEntry.ts', () => {
             : {}
         )
       );
-      for (const path of ['v', 'v.col', 'v.col.nested', 't', 't.col']) {
+      flink.dialect_properties = undefined;
+      for (const path of entries) {
         (await getFlinkEntry(path)).reset();
       }
     });
 
-    it.each(['v', 'v.col', 'v.col.nested'])('should only fetch "%s" on request', async path => {
+    it.each(entries)('should only fetch "%s" on request', async path => {
       const entry = await getFlinkEntry(path);
-      await expect(entry.getSample()).rejects.toEqual(VIEW_SAMPLE_ON_REQUEST);
-      await expect(entry.getSample()).rejects.toEqual(VIEW_SAMPLE_ON_REQUEST);
+      await Promise.all([
+        expect(entry.getSample()).rejects.toEqual(SAMPLE_ON_REQUEST),
+        expect(entry.getSample()).rejects.toEqual(SAMPLE_ON_REQUEST)
+      ]);
+      await expect(entry.getSample()).rejects.toEqual(SAMPLE_ON_REQUEST);
       expect(sampleSpy).not.toHaveBeenCalled();
 
       expect((await entry.getSample({ refreshCache: true })).data).toEqual([[1]]);
@@ -425,15 +433,37 @@ describe('DataCatalogEntry.ts', () => {
       expect(sampleSpy).toHaveBeenCalledTimes(1);
     });
 
-    it('should reuse the sample of the view for its columns', async () => {
-      await (await getFlinkEntry('v')).getSample({ refreshCache: true });
-      expect((await (await getFlinkEntry('v.col')).getSample()).data).toEqual([[1]]);
+    it.each(['v', 't'])('should reuse the sample of "%s" for its columns', async path => {
+      await (await getFlinkEntry(path)).getSample({ refreshCache: true });
+      expect((await (await getFlinkEntry(`${path}.col`)).getSample()).data).toEqual([[1]]);
       expect(sampleSpy).toHaveBeenCalledTimes(1);
     });
 
-    it.each(['t', 't.col'])('should fetch the sample of the table entry "%s"', async path => {
+    it.each([
+      ...['t', 't.col', 't.col.nested'].map(path => ({ path, properties: onlyTables })),
+      ...['v', 'v.col', 'v.col.nested'].map(path => ({ path, properties: onlyViews })),
+      ...entries.map(path => ({ path, properties: both }))
+    ])('should fetch automatically: %j', async ({ path, properties }) => {
+      flink.dialect_properties = properties;
       expect((await (await getFlinkEntry(path)).getSample()).data).toEqual([[1]]);
       expect(sampleSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ...['v', 'v.col', 'v.col.nested'].map(path => ({ path, properties: onlyTables })),
+      ...['t', 't.col', 't.col.nested'].map(path => ({ path, properties: onlyViews }))
+    ])('should not fetch automatically: %j', async ({ path, properties }) => {
+      flink.dialect_properties = properties;
+      await expect((await getFlinkEntry(path)).getSample()).rejects.toEqual(SAMPLE_ON_REQUEST);
+      expect(sampleSpy).not.toHaveBeenCalled();
+    });
+
+    it('should be possible to request the sample again after a failure', async () => {
+      const entry = await getFlinkEntry('t');
+      sampleSpy.mockReturnValueOnce(CancellablePromise.reject('failed!'));
+      await expect(entry.getSample({ refreshCache: true })).rejects.toEqual('failed!');
+      await expect(entry.getSample()).rejects.toEqual(SAMPLE_ON_REQUEST);
+      expect((await entry.getSample({ refreshCache: true })).data).toEqual([[1]]);
     });
   });
 

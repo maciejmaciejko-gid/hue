@@ -1879,9 +1879,10 @@ class ClusterConfig(object):
     properties = interpreter.get('dialect_properties')
 
     if interpreter['interface'] == 'flink':
-      # Only the flag is exposed, the other options contain e.g. the URL of the SQL Gateway
-      enabled = (interpreter.get('options') or {}).get('enable_syntax_check')
-      properties = dict(properties or {}, enable_syntax_check=str(enabled).lower() == 'true')
+      # Only the flags are exposed, the other options contain e.g. the URL of the SQL Gateway
+      options = interpreter.get('options') or {}
+      flags = ('enable_syntax_check', 'auto_sample_tables', 'auto_sample_views')
+      properties = dict(properties or {}, **{flag: str(options.get(flag)).lower() == 'true' for flag in flags})
 
     return properties
 

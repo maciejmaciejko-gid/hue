@@ -30,7 +30,7 @@ The full syntax supported by the editor is described in
 | work with multiple catalogs                                 | only the current catalog of the session is visible     | list of catalogs in the left panel, switch with a click or `USE CATALOG`                         |
 | insert a table with dots in its name                        | every part gets its own backticks                      | the whole name in one pair: `` `events.auth.v1` ``                                               |
 | check the arguments of a function                           | just `name()` for most functions                       | full signatures with all the variants after a refresh                                            |
-| look at the data of a view                                  | sampled automatically, as views were treated as tables | sampled only on request                                                                          |
+| look at the data of a table or a view                       | sampled automatically                                  | sampled only on request, unless enabled in the configuration                                     |
 | go from a query to its job                                  | no link                                                | link to the Flink UI in the query logs                                                           |
 | see and stop running jobs                                   | only with `SHOW JOBS` and `STOP JOB` in the editor     | the Flink jobs page in the left sidebar                                                          |
 
@@ -162,8 +162,9 @@ suggestions for that table disappeared.
   >
   ```
 
-- The sample data of a view is only fetched after clicking refresh, in the preview or in the Table Browser. It's cached
-  afterwards.
+- The sample data of tables and views is only fetched after clicking refresh, in the preview or in the Table Browser. It's
+  cached afterwards. Each sample starts a Flink job, which might never end if there is no new data in the source.
+- Automatic samples can be enabled separately for tables and for views with `auto_sample_tables` and `auto_sample_views`.
 
 **Use case:** check the structure of an expensive view without running the query behind it.
 
@@ -211,7 +212,7 @@ suggestions for that table disappeared.
 [[[flink]]]
 name=Flink
 interface=flink
-options='{"url": "http://localhost:8083", "default_catalog": "default_catalog", "default_database": "default_database", "session_cluster_url": "http://localhost:8081", "list_all_functions": false, "enable_syntax_check": false}'
+options='{"url": "http://localhost:8083", "default_catalog": "default_catalog", "default_database": "default_database", "session_cluster_url": "http://localhost:8081", "list_all_functions": false, "enable_syntax_check": false, "auto_sample_tables": false, "auto_sample_views": false}'
 ```
 
 | Option                | New | Description                                                                                                                                               |
@@ -222,9 +223,11 @@ options='{"url": "http://localhost:8083", "default_catalog": "default_catalog", 
 | `session_cluster_url` | yes | address of the Flink UI used for the link in the logs, which show `undefined` without it                                                                  |
 | `list_all_functions`  | yes | `true`: functions of all catalogs and databases, regardless of the selection in the UI; `false` (default): functions of the selected catalog and database |
 | `enable_syntax_check` | yes | `true`: syntax errors are underlined in the editor; `false` (default): no underlining. Hue has to be restarted after a change                             |
+| `auto_sample_tables`  | yes | `true`: the sample data of tables and their fields is fetched automatically; `false` (default): only on request                                           |
+| `auto_sample_views`   | yes | same as above for views, the sample runs the query behind the view                                                                                        |
 
-Setting `allow_sample_data_from_views=true` in the `[metastore]` section enables automatic samples of views. It applies to
-all dialects, not just Flink.
+Hue has to be restarted after changing `auto_sample_tables` or `auto_sample_views`. The `allow_sample_data_from_views`
+setting of the `[metastore]` section doesn't apply to Flink.
 
 ## Requirements and deployment
 

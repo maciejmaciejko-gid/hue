@@ -22,7 +22,7 @@ import 'ko/bindings/ko.typeDefinitionTooltip';
 import { ASSIST_KEY_COMPONENT } from './assist/ko.assistKey';
 import componentUtils from './componentUtils';
 import huePubSub from 'utils/huePubSub';
-import { VIEW_SAMPLE_ON_REQUEST } from 'catalog/DataCatalogEntry';
+import { SAMPLE_ON_REQUEST } from 'catalog/DataCatalogEntry';
 import noop from 'utils/timing/noop';
 import I18n from 'utils/i18n';
 
@@ -180,7 +180,7 @@ const TEMPLATE = `
         <th colspan="2">${I18n(
           'Sample'
         )} <!-- ko if: loadingSamples() || sampleRefreshEnabled() --><i class="fa fa-spinner fa-spin"></i><!-- /ko --> <!-- ko if: sampleRefreshEnabled --><a class="inactive-action" href="javascript: void(0);" data-bind="toggle: sampleRefreshEnabled"><i class="fa fa-stop"></i></a><!-- /ko --> <!-- ko if: sampleOnRequest() && !loadingSamples() --><a class="inactive-action" href="javascript: void(0);" data-bind="click: requestSamples" title="${I18n(
-          'The sample of a view is only loaded on request'
+          'The sample is only loaded on request'
         )}"><i class="fa fa-refresh"></i></a><!-- /ko --></th>
       </tr>
       </thead>
@@ -680,7 +680,7 @@ class CatalogEntriesList {
                 });
             })
             .catch(reason => {
-              if (reason === VIEW_SAMPLE_ON_REQUEST) {
+              if (reason === SAMPLE_ON_REQUEST) {
                 self.sampleOnRequest(true);
               }
               self.loadingSamples(false);

@@ -16,7 +16,7 @@
 
 import * as ko from 'knockout';
 
-import { VIEW_SAMPLE_ON_REQUEST } from 'catalog/DataCatalogEntry';
+import { SAMPLE_ON_REQUEST } from 'catalog/DataCatalogEntry';
 
 class MetastoreTableSamples {
   /**
@@ -59,7 +59,7 @@ class MetastoreTableSamples {
         this.preview.headers(this.headers());
       })
       .catch(message => {
-        if (message === VIEW_SAMPLE_ON_REQUEST) {
+        if (message === SAMPLE_ON_REQUEST) {
           this.onRequest(true);
         } else {
           this.errorMessage(message);
@@ -73,7 +73,7 @@ class MetastoreTableSamples {
   }
 
   /**
-   * Fetches the sample, also when it's only loaded on request (views in Flink).
+   * Fetches the sample, also when it's only loaded on request (Flink).
    */
   refresh() {
     this.loaded(false);

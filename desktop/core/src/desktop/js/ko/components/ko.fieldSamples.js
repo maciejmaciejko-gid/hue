@@ -17,7 +17,7 @@
 import * as ko from 'knockout';
 
 import componentUtils from './componentUtils';
-import { VIEW_SAMPLE_ON_REQUEST } from 'catalog/DataCatalogEntry';
+import { SAMPLE_ON_REQUEST } from 'catalog/DataCatalogEntry';
 import huePubSub from 'utils/huePubSub';
 import html2text from 'utils/html/html2text';
 import I18n from 'utils/i18n';
@@ -56,7 +56,7 @@ const TEMPLATE = `
       <th>${I18n(
         'Sample'
       )} <!-- ko if: sampleOnRequest() && !loadingSamples() --><a class="inactive-action" href="javascript: void(0);" data-bind="click: function () { loadSamples(true) }" title="${I18n(
-  'The sample of a view is only loaded on request'
+  'The sample is only loaded on request'
 )}"><i class="fa fa-refresh"></i></a><!-- /ko --></th>
     </tr>
     </thead>
@@ -82,7 +82,10 @@ const TEMPLATE = `
     <!-- ko if: filteredColumnSamples().length === 0 -->
     <tbody>
     <tr>
-      <!-- ko ifnot: hasErrors -->
+      <!-- ko if: !hasErrors() && notRequested() -->
+      <td style="font-style: italic;">${I18n('The sample is only loaded on request')}</td>
+      <!-- /ko -->
+      <!-- ko if: !hasErrors() && !notRequested() -->
       <td style="font-style: italic;">${I18n('No entries found')}</td>
       <!-- /ko -->
       <!-- ko if: hasErrors -->
@@ -112,6 +115,7 @@ class FieldSamples {
     self.hasErrors = ko.observable();
     self.loadingSamples = ko.observable();
     self.sampleOnRequest = ko.observable(false);
+    self.notRequested = ko.observable(false);
 
     self.showOperations =
       !self.catalogEntry().isTemporary &&
@@ -185,6 +189,7 @@ class FieldSamples {
     window.clearTimeout(self.refreshSampleTimeout);
     self.cancelRunningQueries();
     self.hasErrors(false);
+    self.notRequested(false);
     self.loadingSamples(true);
     const samplePromise = self.catalogEntry().getSample({
       silenceErrors: true,
@@ -200,8 +205,9 @@ class FieldSamples {
         }
       })
       .catch(reason => {
-        if (reason === VIEW_SAMPLE_ON_REQUEST) {
+        if (reason === SAMPLE_ON_REQUEST) {
           self.sampleOnRequest(true);
+          self.notRequested(true);
         } else {
           self.hasErrors(true);
         }

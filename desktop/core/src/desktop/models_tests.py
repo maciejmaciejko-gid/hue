@@ -119,16 +119,21 @@ class TestClusterConfig(object):
       for reset in resets:
         reset()
 
+  @pytest.mark.parametrize('flag', ['enable_syntax_check', 'auto_sample_tables', 'auto_sample_views'])
   @pytest.mark.parametrize(
-    'options, expected',
+    'value, expected',
     [
-      ({'url': 'http://gateway:8083'}, False),
-      ({'url': 'http://gateway:8083', 'enable_syntax_check': False}, False),
-      ({'url': 'http://gateway:8083', 'enable_syntax_check': True}, True),
-      ({'url': 'http://gateway:8083', 'enable_syntax_check': 'true'}, True),  # With connectors the values are strings
+      ({}, False),
+      (False, False),
+      (True, True),
+      ('true', True),  # With connectors the values are strings
+      ('false', False),
     ],
   )
-  def test_flink_syntax_check(self, options, expected):
+  def test_flink_flags(self, flag, value, expected):
+    options = {'url': 'http://gateway:8083'}
+    if value != {}:
+      options[flag] = value
     interpreter = {
       'name': 'Flink', 'type': 'flink', 'interface': 'flink', 'dialect': 'flink', 'dialect_properties': {}, 'is_sql': True, 'options': options
     }
@@ -138,11 +143,13 @@ class TestClusterConfig(object):
       editor = ClusterConfig(user=self.user, apps={})._get_editor()
 
     flink = [i for i in editor['interpreters'] if i['type'] == 'flink'][0]
-    assert flink['dialect_properties'] == {'enable_syntax_check': expected}
+    flags = {'enable_syntax_check': False, 'auto_sample_tables': False, 'auto_sample_views': False}
+    assert flink['dialect_properties'] == dict(flags, **{flag: expected})
     assert 'gateway' not in json.dumps(editor, default=str)  # The options aren't exposed to the browser
 
-  def test_syntax_check_of_other_dialects(self):
-    interpreter = {'interface': 'hiveserver2', 'dialect_properties': {}, 'options': {'enable_syntax_check': True}}
+  def test_flink_flags_of_other_dialects(self):
+    options = {'enable_syntax_check': True, 'auto_sample_tables': True}
+    interpreter = {'interface': 'hiveserver2', 'dialect_properties': {}, 'options': options}
     assert ClusterConfig(user=self.user, apps={})._get_dialect_properties(interpreter) == {}
 
 
