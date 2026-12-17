@@ -126,6 +126,7 @@ export interface IdentifiableInterpreter extends Interpreter {
 
 export interface Connector extends IdentifiableInterpreter {
   dialect_properties?: {
+    enable_syntax_check?: boolean; // Optional for Flink, see the options of the interpreter
     sql_identifier_quote?: string;
   };
   optimizer?: string;

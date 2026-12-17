@@ -15,6 +15,7 @@
 // limitations under the License.
 
 import { Connector } from 'config/types';
+import flinkStatementsParser from 'parse/flinkStatementsParser';
 import hplsqlStatementsParser from 'parse/hplsqlStatementsParser';
 import sqlStatementsParser from 'parse/sqlStatementsParser';
 import { SqlStatementsParser } from './types';
@@ -22,6 +23,8 @@ import { SqlStatementsParser } from './types';
 export const getStatementsParser = (connector: Connector): SqlStatementsParser => {
   if (connector && connector.dialect === 'hplsql') {
     return hplsqlStatementsParser as unknown as SqlStatementsParser;
+  } else if (connector && connector.dialect === 'flink') {
+    return flinkStatementsParser as unknown as SqlStatementsParser;
   } else {
     return sqlStatementsParser;
   }

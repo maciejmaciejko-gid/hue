@@ -121,7 +121,7 @@ describe('flinkAutocompleteParser.js Flink 2.2 DDL and DML statements', () => {
       "ts TIMESTAMP(3), WATERMARK FOR ts AS ts - INTERVAL '5' SECOND, CONSTRAINT pk PRIMARY KEY (a) NOT ENFORCED) " +
       "COMMENT 'tbl' DISTRIBUTED BY HASH (a) INTO 4 BUCKETS PARTITIONED BY (b) WITH ('connector' = 'kafka', 'n' = 1)",
     'CREATE TABLE t (id BIGINT PRIMARY KEY NOT ENFORCED, d DATE, tm TIME, bb BYTES, bi BINARY(3), ' +
-      "vb VARBINARY(10), dec DECIMAL(10, 2)) WITH ('connector' = 'x')",
+      "vb VARBINARY(10), price DEC(10, 2), b NUMERIC, c INTEGER) WITH ('connector' = 'x')",
     "CREATE TABLE t (a INT) DISTRIBUTED INTO 4 BUCKETS WITH ('connector' = 'x')",
     "CREATE TABLE t (a INT) WITH ('connector' = 'x') LIKE db.src (INCLUDING ALL OVERWRITING OPTIONS EXCLUDING PARTITIONS)",
     "CREATE TABLE t WITH ('connector' = 'x') AS SELECT * FROM s",
@@ -134,15 +134,14 @@ describe('flinkAutocompleteParser.js Flink 2.2 DDL and DML statements', () => {
     "CREATE TEMPORARY FUNCTION db.f AS 'x' LANGUAGE PYTHON WITH ('k' = 'v')",
     "CREATE TEMPORARY MODEL IF NOT EXISTS db.m INPUT (text STRING) OUTPUT (label STRING NOT NULL COMMENT 'x') " +
       "COMMENT 'm' WITH ('provider' = 'openai')",
-    'SELECT `user`, key, `first`, hash, language, input, output, metadata, system, day, second FROM t',
+    'SELECT `user`, key, `first`, `hash`, `language`, input, output, metadata, `day` FROM t',
     "SELECT * FROM t WHERE ts > ts2 - INTERVAL '1 10' DAY TO HOUR",
     // Keywords that Flink doesn't reserve are valid names
-    'SELECT model, job, catalog, extended, watermark, temporary, add, begin, replace, rename, distributed, ' +
-      'distribution, materialized, partitioned, overwrite, ilike, local, zone, without FROM t',
-    'CREATE TABLE model (catalog INT, job STRING, watermark TIMESTAMP(3))',
+    'SELECT model, job, catalog, temporary, add, replace, partitioned, overwrite, zone, schema, view, database FROM t',
+    'CREATE TABLE model (catalog INT, job STRING, view TIMESTAMP(3))',
     'ALTER TABLE t DROP WATERMARK',
     'ALTER TABLE t DROP DISTRIBUTION',
-    'DESCRIBE CATALOG extended',
+    'DESCRIBE CATALOG model',
     // Catalog qualified table
     'DESCRIBE cat.db.tbl',
     'DESC `cat`.db.`tbl`',
@@ -171,8 +170,8 @@ describe('flinkAutocompleteParser.js Flink 2.2 DDL and DML statements', () => {
     expect(flinkSyntaxParser.parseSyntax('END', '')).toBeFalsy();
   });
 
-  it('should find errors for catalog qualified names outside of DESCRIBE, i.e. "DROP TABLE ctlg.db.tbl"', () => {
-    expect(flinkSyntaxParser.parseSyntax('DROP TABLE ctlg.db.tbl', '')).toBeTruthy();
+  it('should find errors for table names with more than three parts', () => {
+    expect(flinkSyntaxParser.parseSyntax('DROP TABLE x.ctlg.db.tbl', '')).toBeTruthy();
     expect(flinkSyntaxParser.parseSyntax('DESCRIBE x.ctlg.db.tbl', '')).toBeTruthy();
   });
 
@@ -209,7 +208,7 @@ describe('flinkAutocompleteParser.js Flink 2.2 DDL and DML statements', () => {
     [
       'DESC ',
       '',
-      { ...TABLES_AND_DATABASES, suggestKeywords: ['CATALOG', 'FUNCTION', 'JOB', 'MODEL'] }
+      { ...TABLES_AND_DATABASES, suggestKeywords: ['CATALOG', 'DATABASE', 'EXTENDED', 'FUNCTION', 'JOB', 'MODEL'] }
     ],
     ['DESCRIBE db.', '', { suggestTables: { identifierChain: [{ name: 'db' }] } }],
     ['DESCRIBE CATALOG ', '', { suggestKeywords: ['EXTENDED'] }],
@@ -230,7 +229,7 @@ describe('flinkAutocompleteParser.js Flink 2.2 DDL and DML statements', () => {
         suggestKeywords: [
           'CATALOG',
           'DATABASE',
-          'FUNCTION',
+          'FUNCTION', 'MATERIALIZED TABLE',
           'MODEL',
           'TABLE',
           'TEMPORARY FUNCTION',
@@ -308,7 +307,7 @@ describe('flinkAutocompleteParser.js Flink 2.2 DDL and DML statements', () => {
     ['ALTER DATABASE db ', '', { suggestKeywords: ['SET'] }],
     ['ALTER CATALOG c ', '', { suggestKeywords: ['COMMENT', 'RESET', 'SET'] }],
     ['ALTER FUNCTION f ', '', { suggestKeywords: ['AS'] }],
-    ["ALTER FUNCTION f AS 'x' LANGUAGE ", '', { suggestKeywords: ['JAVA', 'PYTHON', 'SCALA'] }],
+    ["ALTER FUNCTION f AS 'x' LANGUAGE ", '', { suggestKeywords: ['JAVA', 'PYTHON', 'SCALA', 'SQL'] }],
     ['ALTER MODEL m ', '', { suggestKeywords: ['RENAME TO', 'RESET', 'SET'] }],
     [
       'CREATE TEMPORARY ',
@@ -361,7 +360,7 @@ describe('flinkAutocompleteParser.js Flink 2.2 DDL and DML statements', () => {
       ')',
       { suggestKeywords: ['GENERATED', 'METADATA', 'OPTIONS', 'WATERMARKS'] }
     ],
-    ["CREATE TABLE t WITH ('a' = 'b') AS ", '', { suggestKeywords: ['SELECT', 'WITH'] }],
+    ["CREATE TABLE t WITH ('a' = 'b') AS ", '', { suggestKeywords: ['SELECT', 'VALUES', 'WITH'] }],
     ["CREATE TABLE t WITH ('a' = 'b') AS SELECT * FROM ", '', TABLES_AND_DATABASES],
     ['CREATE VIEW v ', '', { suggestKeywords: ['(', 'AS', 'COMMENT'] }],
     ['CREATE DATABASE db ', '', { suggestKeywords: ['COMMENT', 'WITH'] }],
@@ -379,7 +378,7 @@ describe('flinkAutocompleteParser.js Flink 2.2 DDL and DML statements', () => {
     [
       'EXECUTE ',
       '',
-      { suggestKeywords: ['INSERT INTO', 'INSERT OVERWRITE', 'STATEMENT SET BEGIN'] }
+      { suggestKeywords: ['INSERT INTO', 'INSERT OVERWRITE', 'PLAN', 'SELECT', 'STATEMENT SET BEGIN', 'WITH'] }
     ],
     ['EXECUTE STATEMENT SET BEGIN ', '', { suggestKeywords: ['INSERT INTO', 'INSERT OVERWRITE'] }],
     ['EXECUTE STATEMENT SET BEGIN INSERT INTO ', '', TABLES_AND_DATABASES],

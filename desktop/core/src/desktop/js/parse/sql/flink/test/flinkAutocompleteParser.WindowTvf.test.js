@@ -75,7 +75,7 @@ describe('flinkAutocompleteParser.js window table-valued functions', () => {
 
   // [beforeCursor, afterCursor, expected result (without lowerCase)]
   const SUGGESTIONS = [
-    ['SELECT * FROM TABLE(', ')', { suggestKeywords: ['CUMULATE', 'HOP', 'SESSION', 'TUMBLE'] }],
+    ['SELECT * FROM TABLE(', ')', { suggestFunctions: {}, suggestKeywords: ['CUMULATE', 'HOP', 'ML_PREDICT', 'SESSION', 'TUMBLE', 'VECTOR_SEARCH'] }],
     ['SELECT * FROM TABLE(TUMBLE(', '))', { suggestKeywords: ['TABLE'] }],
     [
       'SELECT * FROM TABLE(TUMBLE(TABLE ',

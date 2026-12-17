@@ -119,6 +119,32 @@ class TestClusterConfig(object):
       for reset in resets:
         reset()
 
+  @pytest.mark.parametrize(
+    'options, expected',
+    [
+      ({'url': 'http://gateway:8083'}, False),
+      ({'url': 'http://gateway:8083', 'enable_syntax_check': False}, False),
+      ({'url': 'http://gateway:8083', 'enable_syntax_check': True}, True),
+      ({'url': 'http://gateway:8083', 'enable_syntax_check': 'true'}, True),  # With connectors the values are strings
+    ],
+  )
+  def test_flink_syntax_check(self, options, expected):
+    interpreter = {
+      'name': 'Flink', 'type': 'flink', 'interface': 'flink', 'dialect': 'flink', 'dialect_properties': {}, 'is_sql': True, 'options': options
+    }
+
+    with patch('desktop.models.get_ordered_interpreters') as get_ordered_interpreters:
+      get_ordered_interpreters.return_value = [interpreter]
+      editor = ClusterConfig(user=self.user, apps={})._get_editor()
+
+    flink = [i for i in editor['interpreters'] if i['type'] == 'flink'][0]
+    assert flink['dialect_properties'] == {'enable_syntax_check': expected}
+    assert 'gateway' not in json.dumps(editor, default=str)  # The options aren't exposed to the browser
+
+  def test_syntax_check_of_other_dialects(self):
+    interpreter = {'interface': 'hiveserver2', 'dialect_properties': {}, 'options': {'enable_syntax_check': True}}
+    assert ClusterConfig(user=self.user, apps={})._get_dialect_properties(interpreter) == {}
+
 
 @pytest.mark.django_db
 class TestDocument2(object):

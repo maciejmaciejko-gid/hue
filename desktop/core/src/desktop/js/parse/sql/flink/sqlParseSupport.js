@@ -17,15 +17,129 @@
 import { matchesType } from 'sql/reference/typeUtils';
 import {
   initSharedAutocomplete,
-  initSyntaxParser,
+  initSyntaxParser as initSharedSyntaxParser,
   identifierEquals,
   equalIgnoreCase,
   SIMPLE_TABLE_REF_SUGGESTIONS,
   adjustForPartialBackticks
 } from 'parse/sql/sqlParseUtils';
+import { isReservedKeyword } from 'parse/sql/flink/reservedKeywords';
+import { RESERVED_WORDS } from 'sql/reference/flink/reservedKeywords';
+
+// The columns that window functions add, see sql_window_tvf.jison
+const WINDOW_COLUMNS = ['window_start', 'window_end', 'window_time'];
+
+// In the order they have in the statement, see sql_match_recognize.jison
+const MATCH_RECOGNIZE_CLAUSES = [
+  'PARTITION BY',
+  'ORDER BY',
+  'MEASURES',
+  'ONE ROW PER MATCH',
+  'AFTER MATCH SKIP',
+  'PATTERN (',
+  'WITHIN INTERVAL',
+  'SUBSET',
+  'DEFINE'
+];
+
+// The functions of the autocomplete parser in this file that the Flink grammar uses also outside of the _EDIT rules
+const SYNTAX_PARSER_NOOP_FUNCTIONS = [
+  'addFunctionSuffixKeywords',
+  'addFunctionTablePrimary',
+  'addTableFunctionLocation',
+  'addTablePrimaryWithAlias',
+  'createTableSubQuery',
+  'removeFunctionTablePrimaries',
+  'renameSubQueryColumns'
+];
+
+// Reserved words that are likely out of place where an identifier is expected, rather than names without backticks
+const CLAUSE_KEYWORDS = new Set(
+  (
+    'ALL AND ANY AS BETWEEN BY CASE CREATE CROSS DELETE DISTINCT DROP ELSE END EXCEPT EXISTS FETCH FOR FROM FULL GROUP ' +
+    'HAVING IN INNER INSERT INTERSECT INTO IS JOIN LATERAL LEFT LIKE LIMIT NATURAL NOT ON OR ORDER OUTER OVER PARTITION ' +
+    'QUALIFY RIGHT SELECT SET SOME TABLE THEN UNION UPDATE USING VALUES WHEN WHERE WINDOW WITH'
+  ).split(' ')
+);
+
+// Reserved words that start a function or a literal and are common as column names
+const FUNCTION_LIKE_NAMES = new Set(['DATE', 'HOUR', 'MINUTE', 'MONTH', 'SECOND', 'TIME', 'YEAR']);
+
+const toReservedWordError = (error, text = error.text, loc = error.loc) =>
+  Object.assign({}, error, {
+    text,
+    loc,
+    expected: [{ text: '`' + text + '`', distance: 0 }],
+    expectedIdentifier: true,
+    incompleteStatement: true,
+    possibleReserved: true
+  });
+
+const initSyntaxParser = function (parser) {
+  initSharedSyntaxParser(parser);
+
+  SYNTAX_PARSER_NOOP_FUNCTIONS.forEach(noopFn => {
+    parser[noopFn] = () => {};
+  });
+  parser.createFunctionTablePrimary = () => ({});
+  parser.createMatchRecognizePrimary = () => ({});
+  parser.createWindowTablePrimary = () => ({});
+
+  // Used by the lexer, reserved keywords and operators that Flink doesn't support are reported as errors
+  parser.isStrict = true;
+  parser.isReservedKeyword = isReservedKeyword;
+
+  // The shared function ignores errors where the text is also one of the expected keywords, that would accept names like
+  // "count" without backticks as COUNT is also the token of the function.
+  const parseSyntax = parser.parseSyntax;
+  parser.parseSyntax = (beforeCursor, afterCursor, debug) => {
+    const result = parseSyntax(beforeCursor, afterCursor, debug);
+    const error = parser.yy.error;
+    if (!error) {
+      return result;
+    }
+    if (!result && error.token === '<flink>RESERVED') {
+      return toReservedWordError(error);
+    }
+    if (result && result.expected.length) {
+      const word = result.text.toUpperCase();
+      if (
+        result.expectedIdentifier &&
+        !result.possibleReserved &&
+        RESERVED_WORDS.has(word) &&
+        !CLAUSE_KEYWORDS.has(word)
+      ) {
+        return toReservedWordError(result);
+      }
+    } else if (result && result.token !== 'EOF' && result.text !== '(') {
+      // For e.g. "SELECT year FROM tbl" the error is at FROM, as a parenthesis is expected after the function
+      const linesBefore = (beforeCursor + afterCursor).split('\n').slice(0, result.loc.first_line);
+      linesBefore.push(linesBefore.pop().substring(0, result.loc.first_column));
+      const match = linesBefore.join('\n').match(/(?:^|[^\w`.])([a-z]+)\s*$/i);
+      if (match && FUNCTION_LIKE_NAMES.has(match[1].toUpperCase())) {
+        const word = match[1];
+        while (!linesBefore[linesBefore.length - 1].trim()) {
+          linesBefore.pop();
+        }
+        const end = linesBefore[linesBefore.length - 1].trimEnd().length;
+        return toReservedWordError(result, word, {
+          first_line: linesBefore.length,
+          last_line: linesBefore.length,
+          first_column: end - word.length,
+          last_column: end
+        });
+      }
+    }
+    return result;
+  };
+};
 
 const initSqlParser = function (parser) {
   initSharedAutocomplete(parser);
+
+  // Statements with mistakes can still be completed
+  parser.isStrict = false;
+  parser.isReservedKeyword = () => false;
 
   parser.prepareNewStatement = function () {
     linkTablePrimaries();
@@ -149,7 +263,6 @@ const initSqlParser = function (parser) {
     let keywords = [
       '<',
       '<=',
-      '<=>',
       '<>',
       '=',
       '>',
@@ -162,6 +275,8 @@ const initSqlParser = function (parser) {
       'IS TRUE',
       'IS NOT FALSE',
       'IS FALSE',
+      'IS NOT UNKNOWN',
+      'IS UNKNOWN',
       'NOT BETWEEN',
       'NOT IN'
     ];
@@ -176,8 +291,8 @@ const initSqlParser = function (parser) {
         suggestKeywords: keywords,
         suggestColRefKeywords: {
           BOOLEAN: ['AND', 'OR'],
-          NUMBER: ['+', '-', '*', '/', '%', 'DIV'],
-          STRING: ['LIKE', 'NOT LIKE', 'REGEXP', 'RLIKE']
+          NUMBER: ['+', '-', '*', '/', '%'],
+          STRING: ['||', 'LIKE', 'NOT LIKE', 'NOT SIMILAR TO', 'SIMILAR TO']
         }
       };
     }
@@ -185,10 +300,10 @@ const initSqlParser = function (parser) {
       keywords = keywords.concat(['AND', 'OR']);
     }
     if (matchesType(parser.yy.activeDialect, ['NUMBER'], types)) {
-      keywords = keywords.concat(['+', '-', '*', '/', '%', 'DIV']);
+      keywords = keywords.concat(['+', '-', '*', '/', '%']);
     }
     if (matchesType(parser.yy.activeDialect, ['STRING'], types)) {
-      keywords = keywords.concat(['LIKE', 'NOT LIKE', 'REGEXP', 'RLIKE']);
+      keywords = keywords.concat(['||', 'LIKE', 'NOT LIKE', 'NOT SIMILAR TO', 'SIMILAR TO']);
     }
     return { suggestKeywords: keywords };
   };
@@ -976,7 +1091,8 @@ const initSqlParser = function (parser) {
             (!table.alias || equalIgnoreCase(table.alias, primary.alias))
         );
         // A table that is both the input of a window TVF and a regular table primary is ambiguous without alias
-        table.windowTvf = (matching.length && matching.every(primary => primary.windowTvf)) || undefined;
+        table.windowTvf =
+          (matching.length && matching.every(primary => primary.windowTvf)) || undefined;
       }
       if (!table.windowTvf) {
         delete table.windowTvf;
@@ -1098,7 +1214,330 @@ const initSqlParser = function (parser) {
     if (typeof parser.yy.latestTablePrimaries === 'undefined') {
       parser.yy.latestTablePrimaries = [];
     }
+    if (ref.identifierChain && ref.identifierChain.length > 2) {
+      // A table in another catalog, there's no metadata for those. It's handled like a sub-query with unknown columns.
+      const alias = ref.alias || ref.identifierChain[ref.identifierChain.length - 1].name;
+      parser.yy.subQueries.push({ alias, columns: [] });
+      ref = { subQueryAlias: alias, owner: ref.owner };
+    }
     parser.yy.latestTablePrimaries.push(ref);
+  };
+
+  /**
+   * Adds the table as a primary together with the alias. With column aliases, e.g. "FROM tbl AS t (a, b)", only those
+   * columns are known, the table is therefore handled like a sub-query.
+   *
+   * @param {Object} table - the table primary
+   * @param {Object} [tableAlias] - the result of OptionalTableAlias, { alias, location, [columns] }
+   */
+  parser.addTablePrimaryWithAlias = function (table, tableAlias) {
+    if (tableAlias) {
+      table.alias = tableAlias.alias;
+      const isKnownTable = table.identifierChain.length < 3;
+      if (tableAlias.columns) {
+        parser.addFunctionTablePrimary(tableAlias);
+        return;
+      }
+      if (isKnownTable) {
+        parser.addTableAliasLocation(tableAlias.location, tableAlias.alias, table.identifierChain);
+      } else {
+        parser.addSubqueryAliasLocation(tableAlias.location, tableAlias.alias);
+      }
+    }
+    parser.addTablePrimary(table);
+  };
+
+  /**
+   * Adds the result of a table function or UNNEST as a table primary, the columns are only known if there are column
+   * aliases.
+   *
+   * @param {Object} [tableAlias] - the result of OptionalTableAlias
+   */
+  parser.addFunctionTablePrimary = function (tableAlias) {
+    if (tableAlias) {
+      const subQuery = { alias: tableAlias.alias, columns: [] };
+      parser.renameSubQueryColumns(subQuery, tableAlias.columns);
+      parser.yy.subQueries.push(subQuery);
+      parser.addTablePrimary({ subQueryAlias: tableAlias.alias });
+      parser.addSubqueryAliasLocation(tableAlias.location, tableAlias.alias);
+    }
+  };
+
+  parser.createFunctionTablePrimary = function (functionCall, tableAlias) {
+    parser.addFunctionTablePrimary(tableAlias);
+    return tableAlias
+      ? { primary: { tableFunction: true } }
+      : { primary: { tableFunction: true }, suggestKeywords: ['AS'] };
+  };
+
+  /**
+   * @param {Object} data - the data argument of the window function, either a table primary or a sub-query
+   * @param {Object} [tableAlias] - the result of OptionalTableAlias
+   */
+  parser.createWindowTablePrimary = function (data, tableAlias) {
+    if (!data.identifierChain) {
+      // The data is a sub-query
+      if (tableAlias) {
+        data.alias = tableAlias.alias;
+        data.columns = (data.columns || []).concat(
+          WINDOW_COLUMNS.map(alias => ({ alias, type: 'TIMESTAMP' }))
+        );
+        parser.renameSubQueryColumns(data, tableAlias.columns);
+        parser.addTablePrimary({ subQueryAlias: tableAlias.alias });
+        parser.addSubqueryAliasLocation(tableAlias.location, tableAlias.alias);
+      }
+    } else {
+      data.windowTvf = true;
+      if (tableAlias) {
+        data.alias = tableAlias.alias;
+        parser.addTableAliasLocation(tableAlias.location, tableAlias.alias, data.identifierChain);
+      }
+    }
+    return tableAlias ? { primary: data } : { primary: data, suggestKeywords: ['AS'] };
+  };
+
+  parser.addTableFunctionLocation = function (name) {
+    if (parser.yy.locations) {
+      // addFunctionLocation expects a location that includes the parenthesis
+      const location = Object.assign({}, name.location, {
+        last_column: name.location.last_column + 1
+      });
+      parser.addFunctionLocation(location, name.chain[name.chain.length - 1].name);
+    }
+  };
+
+  /**
+   * Ends the query state that was started for the clauses of MATCH_RECOGNIZE and adds the result as a sub-query.
+   *
+   * @param {Object[]} clauses - the result of MatchRecognizeClause or MatchRecognizeClause_EDIT
+   * @param {Object} [tableAlias] - the result of OptionalTableAlias
+   */
+  parser.createMatchRecognizePrimary = function (clauses, tableAlias) {
+    const subQuery = { columns: [] };
+    let pattern = '';
+    clauses.forEach(clause => {
+      (clause.columns || []).forEach(({ columnReference }) => {
+        if (columnReference) {
+          const column = { identifierChain: columnReference.concat() };
+          parser.expandIdentifierChain({ wrapper: column });
+          delete column.linked;
+          subQuery.columns.push(column);
+        }
+      });
+      (clause.measures || []).forEach(alias => subQuery.columns.push({ alias, type: 'T' }));
+      pattern = clause.pattern || pattern;
+    });
+
+    const { suggestColumns } = parser.yy.result;
+    const table = parser.yy.latestTablePrimaries[0];
+    if (!suggestColumns || clauses.some(clause => clause.usesVariables)) {
+      // The pattern variables can be used like table aliases, e.g. "DEFINE A AS A.price > 10"
+      const chain = suggestColumns && suggestColumns.identifierChain;
+      const variables = (pattern.replace(/^pattern/i, '').match(/[a-z_]\w*/gi) || []).filter(
+        (variable, index, all) => !/^permute$/i.test(variable) && all.indexOf(variable) === index
+      );
+      if (chain && chain.length && !variables.length && chain[0].name !== table.alias) {
+        // The pattern isn't known yet
+        variables.push(chain[0].name);
+      }
+      variables.forEach(variable => {
+        if (table.subQueryAlias) {
+          const source = parser.yy.subQueries.find(({ alias }) => alias === table.subQueryAlias);
+          parser.yy.subQueries.push(Object.assign({}, source, { alias: variable }));
+          parser.addTablePrimary({ subQueryAlias: variable });
+        } else {
+          parser.addTablePrimary({
+            identifierChain: table.identifierChain.concat(),
+            alias: variable
+          });
+        }
+      });
+    }
+    parser.popQueryState(subQuery);
+
+    if (tableAlias) {
+      subQuery.alias = tableAlias.alias;
+      parser.renameSubQueryColumns(subQuery, tableAlias.columns);
+      parser.addTablePrimary({ subQueryAlias: tableAlias.alias });
+      parser.addSubqueryAliasLocation(tableAlias.location, tableAlias.alias);
+      return { primary: subQuery };
+    }
+    return { primary: subQuery, suggestKeywords: ['AS'] };
+  };
+
+  // Suggests the clauses that can follow the given ones
+  parser.suggestMatchRecognizeKeywords = function (clauses) {
+    const names = clauses.map(({ name }) => name);
+    const last = clauses[clauses.length - 1];
+    const position = last ? MATCH_RECOGNIZE_CLAUSES.indexOf(last.name) : -1;
+    let keywords = MATCH_RECOGNIZE_CLAUSES.slice(position + 1);
+    if (names.indexOf('PATTERN (') === -1) {
+      keywords = keywords.slice(0, keywords.indexOf('PATTERN (') + 1);
+    }
+    parser.suggestKeywords(
+      parser
+        .createWeightedKeywords((last && last.suggestKeywords) || [], 2)
+        .concat(keywords)
+        .concat(
+          last && last.valueExpression
+            ? parser.getValueExpressionKeywords(last.valueExpression).suggestKeywords
+            : []
+        )
+    );
+  };
+
+  parser.suggestMaterializedTableKeywords = function (options, freshness, refreshMode) {
+    const keywords = ['AS'];
+    if (!refreshMode) {
+      keywords.push('REFRESH_MODE');
+      if (!freshness) {
+        keywords.push('FRESHNESS');
+        if (!options.with) {
+          keywords.push('WITH');
+          if (!options.partitioned) {
+            keywords.push('PARTITIONED BY');
+            if (!options.distributed) {
+              keywords.push('DISTRIBUTED BY', 'DISTRIBUTED INTO');
+              if (!options.comment) {
+                keywords.push('COMMENT');
+              }
+            }
+          }
+        }
+      }
+    }
+    parser.suggestKeywords(keywords);
+  };
+
+  // The columns of the TABLE arguments of table functions are only available inside of the argument list
+  parser.removeFunctionTablePrimaries = function () {
+    parser.yy.latestTablePrimaries = parser.yy.latestTablePrimaries.filter(
+      primary => !primary.functionArgument
+    );
+  };
+
+  // (TABLE tbl) is the same as (SELECT * FROM tbl)
+  parser.createTableSubQuery = function (table) {
+    const subQuery = {
+      columns:
+        table.identifierChain.length < 3
+          ? [
+              {
+                tables: [{ identifierChain: table.identifierChain }],
+                identifierChain: [{ asterisk: true }]
+              }
+            ]
+          : []
+    };
+    parser.yy.subQueries.push(subQuery);
+    return subQuery;
+  };
+
+  /**
+   * Applies column aliases to a sub-query, e.g. "(SELECT a, b FROM tbl) AS t (c, d)"
+   *
+   * @param {Object} subQuery
+   * @param {string[]} [names]
+   */
+  parser.renameSubQueryColumns = function (subQuery, names) {
+    if (!subQuery || !names) {
+      return;
+    }
+    const columns = subQuery.columns || [];
+    const hasAsterisk = columns.some(
+      column => column.identifierChain && column.identifierChain[0].asterisk
+    );
+    subQuery.columns = names.map((name, index) =>
+      hasAsterisk || !columns[index]
+        ? { alias: name, type: 'T' }
+        : Object.assign({}, columns[index], { alias: name })
+    );
+  };
+
+  // Adds to the current keyword suggestions instead of replacing them
+  parser.addKeywordSuggestions = function (keywords) {
+    parser.suggestKeywords((parser.yy.result.suggestKeywords || []).concat(keywords));
+  };
+
+  parser.suggestGroupingKeywords = function () {
+    parser.addKeywordSuggestions(['CUBE', 'GROUPING SETS', 'ROLLUP']);
+  };
+
+  parser.getExtractUnitKeywords = function () {
+    return [
+      'CENTURY',
+      'DAY',
+      'DECADE',
+      'DOW',
+      'DOY',
+      'EPOCH',
+      'HOUR',
+      'MILLENNIUM',
+      'MINUTE',
+      'MONTH',
+      'QUARTER',
+      'SECOND',
+      'WEEK',
+      'YEAR'
+    ];
+  };
+
+  /**
+   * Adds the keywords that can follow a function call to the keywords of the expression.
+   *
+   * @param {Object} expression
+   * @param {Object} suffix - the result of OptionalFunctionSuffix
+   * @param {boolean} [isAggregate] - true for aggregate and window functions, for other functions only OVER is suggested
+   */
+  parser.addFunctionSuffixKeywords = function (expression, suffix, isAggregate) {
+    if (!suffix || suffix.over) {
+      return;
+    }
+    const keywords = [{ value: 'OVER', weight: 2 }];
+    if (isAggregate && !suffix.filter) {
+      keywords.push('FILTER (WHERE');
+    }
+    expression.suggestKeywords = (expression.suggestKeywords || []).concat(keywords);
+  };
+
+  /**
+   * @param {string} functionName
+   * @param {Object} argumentsEdit - the result of ArbitraryFunctionRightPart_EDIT
+   * @param {string[]} [keywords] - keywords that can follow an argument
+   * @param {string[]} [firstKeywords] - keywords that can be before the first argument
+   */
+  parser.suggestForSpecialFunction = function (
+    functionName,
+    argumentsEdit,
+    keywords,
+    firstKeywords
+  ) {
+    if (argumentsEdit.afterArguments) {
+      if (keywords) {
+        parser.addKeywordSuggestions(keywords);
+      }
+    } else if (argumentsEdit.activePosition) {
+      parser.applyArgumentTypesToSuggestions(functionName, argumentsEdit.activePosition);
+      if (
+        firstKeywords &&
+        argumentsEdit.activePosition === 1 &&
+        argumentsEdit.expressions.length === 1 &&
+        argumentsEdit.expressions[0].expression.text === ''
+      ) {
+        parser.addKeywordSuggestions(firstKeywords);
+      }
+    }
+  };
+
+  // The values of ANY, SOME and ALL, e.g. "a = ANY (|"
+  parser.suggestQuantifiedValues = function (expression, operator, values) {
+    if (values.inValueEdit) {
+      parser.valueExpressionSuggest(expression, operator);
+      parser.applyTypeToSuggestions(expression);
+    }
+    if (values.cursorAtStart) {
+      parser.suggestKeywords(['SELECT']);
+    }
   };
 
   parser.suggestFileFormats = function () {
@@ -1133,18 +1572,27 @@ const initSqlParser = function (parser) {
   parser.suggestDdlAndDmlKeywords = function (extraKeywords) {
     let keywords = [
       'ALTER',
+      'ANALYZE TABLE',
+      'CALL',
+      'COMPILE PLAN',
       'CREATE',
+      'DELETE FROM',
       'DESC',
       'DESCRIBE',
       'DROP',
       'EXECUTE',
+      'EXPLAIN',
       'INSERT',
+      'REPLACE TABLE',
+      'RESET',
       'SELECT',
       'SET',
       'SHOW',
+      'STOP JOB',
       'TRUNCATE',
       'UPDATE',
       'USE',
+      'VALUES',
       'WITH'
     ];
 

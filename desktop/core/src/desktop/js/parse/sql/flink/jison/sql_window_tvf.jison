@@ -16,12 +16,14 @@
 
 // Flink 2.2 windowing table-valued functions (window TVF), see flink_syntax.md:
 //
+//   FROM TUMBLE(TABLE t, DESCRIPTOR(time_col), size [, offset])
 //   FROM TABLE(TUMBLE(TABLE t, DESCRIPTOR(time_col), size [, offset]))
 //   FROM TABLE(HOP(TABLE t, DESCRIPTOR(time_col), slide, size [, offset]))
 //   FROM TABLE(CUMULATE(TABLE t, DESCRIPTOR(time_col), step, size [, offset]))
 //   FROM TABLE(SESSION(TABLE t [PARTITION BY key_col [, ...]], DESCRIPTOR(time_col), gap))
 //
 // Each argument can be named, e.g. TUMBLE(DATA => TABLE t, TIMECOL => DESCRIPTOR(ts), SIZE => INTERVAL '1' HOUR).
+// The data can also be a sub-query, e.g. TUMBLE((SELECT * FROM t), DESCRIPTOR(ts), INTERVAL '1' HOUR).
 // The table of the function is added as a table primary marked with windowTvf, its columns are suggested together with
 // the window columns window_start, window_end and window_time.
 
@@ -34,58 +36,46 @@ NonReservedKeyword
  ;
 
 TablePrimary
- : 'TABLE' '(' WindowTableFunction ')' OptionalCorrelationName
+ : 'TABLE' '(' WindowTableFunction ')' OptionalTableAlias
    {
-     $3.windowTvf = true;
-     if ($5) {
-       $3.alias = $5.alias;
-       parser.addTableAliasLocation($5.location, $5.alias, $3.identifierChain);
-     }
-     $$ = { primary: $3 };
-     if (!$5) {
-       $$.suggestKeywords = ['AS'];
-     }
+     $$ = parser.createWindowTablePrimary($3, $5);
+   }
+ | WindowTableFunction OptionalTableAlias
+   {
+     $$ = parser.createWindowTablePrimary($1, $2);
    }
  ;
 
 TablePrimary_EDIT
- : 'TABLE' '(' AnyCursor RightParenthesisOrError OptionalCorrelationName
-   {
-     parser.suggestKeywords(['CUMULATE', 'HOP', 'SESSION', 'TUMBLE']);
-   }
- | 'TABLE' '(' WindowTableFunction_EDIT RightParenthesisOrError OptionalCorrelationName
+ : 'TABLE' '(' WindowTableFunction_EDIT RightParenthesisOrError OptionalTableAlias
+ | WindowTableFunction_EDIT OptionalTableAlias
  ;
 
 // Returns the table primary of the TABLE argument
 WindowTableFunction
- : WindowFunctionName '(' WindowTableArgument ',' WindowDescriptorArgument ',' WindowSizeArgumentList ')'  -> $3
+ : WindowFunctionStart WindowTableArgument ',' WindowDescriptorArgument ',' WindowSizeArgumentList ')'  -> $2
  ;
 
 WindowTableFunction_EDIT
- : WindowFunctionName '(' AnyCursor RightParenthesisOrError
+ : WindowFunctionStart AnyCursor RightParenthesisOrError
    {
      parser.suggestKeywords(['TABLE']);
    }
- | WindowFunctionName '(' WindowTableArgument_EDIT RightParenthesisOrError
- | WindowFunctionName '(' WindowTableArgument ',' AnyCursor RightParenthesisOrError
+ | WindowFunctionStart WindowTableArgument_EDIT RightParenthesisOrError
+ | WindowFunctionStart WindowTableArgument ',' AnyCursor RightParenthesisOrError
    {
      parser.suggestKeywords(['DESCRIPTOR']);
    }
- | WindowFunctionName '(' WindowTableArgument ',' WindowDescriptorArgument_EDIT RightParenthesisOrError
- | WindowFunctionName '(' WindowTableArgument ',' WindowDescriptorArgument ',' WindowSizeArgumentList_EDIT
+ | WindowFunctionStart WindowTableArgument ',' WindowDescriptorArgument_EDIT RightParenthesisOrError
+ | WindowFunctionStart WindowTableArgument ',' WindowDescriptorArgument ',' WindowSizeArgumentList_EDIT
    RightParenthesisOrError
  ;
 
-WindowFunctionName
- : 'TUMBLE'
- | 'HOP'
- | 'CUMULATE'
- | 'SESSION'
- ;
-
-// Named arguments, e.g. DATA => TABLE t
-NamedArgument
- : RegularIdentifier '=>'
+WindowFunctionStart
+ : 'TUMBLE' '('
+ | 'HOP' '('
+ | 'CUMULATE' '('
+ | 'SESSION' '('
  ;
 
 WindowTableArgument
@@ -108,10 +98,15 @@ WindowTableArgumentBody
      $$ = $2;
      parser.addTablePrimary($$);
    }
+ | SubQueryInParentheses OptionalWindowPartitionBy
+   {
+     $$ = $1;
+   }
  ;
 
 WindowTableArgumentBody_EDIT
- : 'TABLE' 'CURSOR'
+ : SubQueryInParentheses_EDIT
+ | 'TABLE' 'CURSOR'
    {
      parser.suggestTables();
      parser.suggestDatabases({ appendDot: true });

@@ -97,7 +97,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
     assertAutoComplete({
       beforeCursor: 'SELECT foo, bar ',
       afterCursor: '',
-      containsKeywords: ['AS', '+', 'FROM', 'DIV'],
+      containsKeywords: ['AS', '+', 'FROM', '||'],
       expectedResult: {
         lowerCase: false,
         suggestTables: {
@@ -159,23 +159,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
             { identifierChain: [{ name: 'testTableB' }] }
           ]
         },
-        suggestKeywords: [
-          'AS',
-          'WHERE',
-          'GROUP BY',
-          'HAVING',
-          'ORDER BY',
-          'LIMIT',
-          'UNION',
-          'FULL JOIN',
-          'FULL OUTER JOIN',
-          'INNER JOIN',
-          'JOIN',
-          'LEFT JOIN',
-          'LEFT OUTER JOIN',
-          'RIGHT JOIN',
-          'RIGHT OUTER JOIN'
-        ],
+        suggestKeywords: ['AS', 'WHERE', 'GROUP BY', 'HAVING', 'WINDOW', 'QUALIFY', 'ORDER BY', 'LIMIT', 'OFFSET', 'FETCH FIRST', 'UNION', 'EXCEPT', 'INTERSECT', 'CROSS JOIN', 'FULL JOIN', 'FULL OUTER JOIN', 'INNER JOIN', 'JOIN', 'LEFT JOIN', 'LEFT OUTER JOIN', 'RIGHT JOIN', 'RIGHT OUTER JOIN'],
         lowerCase: false
       }
     });
@@ -299,9 +283,9 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
       });
     });
 
-    it('should handle "SELECT 4 DIV 2; |"', () => {
+    it('should handle "SELECT 4 / 2; |"', () => {
       assertAutoComplete({
-        beforeCursor: 'SELECT 4 DIV 2; ',
+        beforeCursor: 'SELECT 4 / 2; ',
         afterCursor: '',
         noErrors: true,
         containsKeywords: ['SELECT'],
@@ -311,9 +295,9 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
       });
     });
 
-    it("should handle \"SELECT bla NOT RLIKE 'ble', ble NOT REGEXP 'b' FROM tbl; |\"", () => {
+    it("should handle \"SELECT bla NOT LIKE 'ble', ble NOT SIMILAR TO 'b' FROM tbl; |\"", () => {
       assertAutoComplete({
-        beforeCursor: "SELECT bla NOT RLIKE 'ble', ble NOT REGEXP 'b' FROM tbl; ",
+        beforeCursor: "SELECT bla NOT LIKE 'ble', ble NOT SIMILAR TO 'b' FROM tbl; ",
         afterCursor: '',
         noErrors: true,
         containsKeywords: ['SELECT'],
@@ -1449,7 +1433,9 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: '',
         containsKeywords: ['OVER'],
         expectedResult: {
-          lowerCase: false
+          lowerCase: false,
+          suggestTables: { prependFrom: true },
+          suggestDatabases: { prependFrom: true, appendDot: true }
         }
       });
     });
@@ -1640,7 +1626,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['CURRENT ROW', 'UNBOUNDED PRECEDING']
+          suggestKeywords: ['CURRENT ROW', 'INTERVAL', 'UNBOUNDED PRECEDING']
         }
       });
     });
@@ -1721,7 +1707,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['CURRENT ROW', 'UNBOUNDED FOLLOWING']
+          suggestKeywords: ['CURRENT ROW', 'INTERVAL', 'UNBOUNDED FOLLOWING']
         }
       });
     });
@@ -1733,7 +1719,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['CURRENT ROW', 'UNBOUNDED FOLLOWING']
+          suggestKeywords: ['CURRENT ROW', 'INTERVAL', 'UNBOUNDED FOLLOWING']
         }
       });
     });
@@ -1745,7 +1731,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['CURRENT ROW', 'UNBOUNDED FOLLOWING']
+          suggestKeywords: ['CURRENT ROW', 'INTERVAL', 'UNBOUNDED FOLLOWING']
         }
       });
     });
@@ -3074,9 +3060,9 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
   });
 
   describe('Value Expression Completion', () => {
-    it("should suggest functions for \"SELECT 'boo \\' baa' = |\"", () => {
+    it("should suggest functions for \"SELECT 'boo '' baa' = |\"", () => {
       assertAutoComplete({
-        beforeCursor: "SELECT 'boo \\' baa' = ",
+        beforeCursor: "SELECT 'boo '' baa' = ",
         afterCursor: '',
         containsKeywords: ['CASE'],
         expectedResult: {
@@ -3086,9 +3072,9 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
       });
     });
 
-    it('should suggest functions for "SELECT "boo \\" baa" = |"', () => {
+    it('should suggest functions for "SELECT "boo "" baa" = |"', () => {
       assertAutoComplete({
-        beforeCursor: 'SELECT "boo \\" baa" = ',
+        beforeCursor: 'SELECT "boo "" baa" = ',
         afterCursor: '',
         containsKeywords: ['CASE'],
         expectedResult: {
@@ -3375,25 +3361,6 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
     it('should suggest values and columns for "SELECT a, b, c FROM testTable WHERE d <= |"', () => {
       assertAutoComplete({
         beforeCursor: 'SELECT a, b, c FROM testTable WHERE d <= ',
-        afterCursor: '',
-        containsKeywords: ['CASE'],
-        expectedResult: {
-          lowerCase: false,
-          suggestFunctions: { types: ['COLREF'] },
-          suggestValues: {},
-          suggestColumns: {
-            source: 'where',
-            types: ['COLREF'],
-            tables: [{ identifierChain: [{ name: 'testTable' }] }]
-          },
-          colRef: { identifierChain: [{ name: 'testTable' }, { name: 'd' }] }
-        }
-      });
-    });
-
-    it('should suggest values and columns for "SELECT a, b, c FROM testTable WHERE d <=> |"', () => {
-      assertAutoComplete({
-        beforeCursor: 'SELECT a, b, c FROM testTable WHERE d <=> ',
         afterCursor: '',
         containsKeywords: ['CASE'],
         expectedResult: {
@@ -3717,70 +3684,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
           lowerCase: false,
           suggestGroupBys: { prefix: 'GROUP BY', tables: [{ identifierChain: [{ name: 'foo' }] }] },
           suggestOrderBys: { prefix: 'ORDER BY', tables: [{ identifierChain: [{ name: 'foo' }] }] },
-          suggestKeywords: [
-            'GROUP BY',
-            'HAVING',
-            'ORDER BY',
-            'LIMIT',
-            'UNION',
-            '<',
-            '<=',
-            '<=>',
-            '<>',
-            '=',
-            '>',
-            '>=',
-            'AND',
-            'BETWEEN',
-            'IN',
-            'IS FALSE',
-            'IS NOT FALSE',
-            'IS NOT NULL',
-            'IS NOT TRUE',
-            'IS NULL',
-            'IS TRUE',
-            'NOT BETWEEN',
-            'NOT IN',
-            'OR'
-          ]
-        }
-      });
-    });
-
-    it('should suggest keywords for "SELECT * FROM foo WHERE id <=> 1 |"', () => {
-      assertAutoComplete({
-        beforeCursor: 'SELECT * FROM foo WHERE id <=> 1 ',
-        afterCursor: '',
-        expectedResult: {
-          lowerCase: false,
-          suggestGroupBys: { prefix: 'GROUP BY', tables: [{ identifierChain: [{ name: 'foo' }] }] },
-          suggestOrderBys: { prefix: 'ORDER BY', tables: [{ identifierChain: [{ name: 'foo' }] }] },
-          suggestKeywords: [
-            'GROUP BY',
-            'HAVING',
-            'ORDER BY',
-            'LIMIT',
-            'UNION',
-            '<',
-            '<=',
-            '<=>',
-            '<>',
-            '=',
-            '>',
-            '>=',
-            'AND',
-            'BETWEEN',
-            'IN',
-            'IS FALSE',
-            'IS NOT FALSE',
-            'IS NOT NULL',
-            'IS NOT TRUE',
-            'IS NULL',
-            'IS TRUE',
-            'NOT BETWEEN',
-            'NOT IN',
-            'OR'
-          ]
+          suggestKeywords: ['GROUP BY', 'HAVING', 'WINDOW', 'QUALIFY', 'ORDER BY', 'LIMIT', 'OFFSET', 'FETCH FIRST', 'UNION', 'EXCEPT', 'INTERSECT', '<', '<=', '<>', '=', '>', '>=', 'AND', 'BETWEEN', 'IN', 'IS FALSE', 'IS NOT FALSE', 'IS NOT NULL', 'IS NOT TRUE', 'IS NOT UNKNOWN', 'IS NULL', 'IS TRUE', 'IS UNKNOWN', 'NOT BETWEEN', 'NOT IN', 'OR']
         }
       });
     });
@@ -3924,24 +3828,6 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
       });
     });
 
-    it('should suggest columns for "SELECT * FROM foo AS bla WHERE id IS NULL && |"', () => {
-      assertAutoComplete({
-        beforeCursor: 'SELECT * FROM foo AS bla WHERE id IS NULL && ',
-        afterCursor: '',
-        containsKeywords: ['CASE'],
-        expectedResult: {
-          lowerCase: false,
-          suggestFunctions: {},
-          suggestFilters: { tables: [{ identifierChain: [{ name: 'foo' }], alias: 'bla' }] },
-          suggestColumns: {
-            source: 'where',
-            tables: [{ identifierChain: [{ name: 'foo' }], alias: 'bla' }]
-          },
-          suggestIdentifiers: [{ name: 'bla.', type: 'alias' }]
-        }
-      });
-    });
-
     it('should suggest columns for "SELECT * FROM foo AS bla WHERE id IS NULL OR | AND 1 + 1 > 1"', () => {
       assertAutoComplete({
         beforeCursor: 'SELECT * FROM foo AS bla WHERE id IS NULL OR ',
@@ -3967,9 +3853,9 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         containsKeywords: ['CASE'],
         expectedResult: {
           lowerCase: false,
-          suggestFunctions: {},
-          suggestFilters: { tables: [{ identifierChain: [{ name: 'foo' }], alias: 'bla' }] },
+          suggestFunctions: { types: ['STRING'] },
           suggestColumns: {
+            types: ['STRING'],
             source: 'where',
             tables: [{ identifierChain: [{ name: 'foo' }], alias: 'bla' }]
           },
@@ -4328,7 +4214,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['SELECT']
+          suggestKeywords: ['SELECT', 'VALUES']
         }
       });
     });
@@ -4507,7 +4393,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['ASC', 'DESC', 'LIMIT', 'UNION']
+          suggestKeywords: ['ASC', 'DESC', 'NULLS FIRST', 'NULLS LAST', 'LIMIT', 'OFFSET', 'FETCH FIRST', 'UNION', 'EXCEPT', 'INTERSECT']
         }
       });
     });
@@ -4586,7 +4472,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['ASC', 'DESC', 'LIMIT', 'UNION']
+          suggestKeywords: ['ASC', 'DESC', 'NULLS FIRST', 'NULLS LAST', 'LIMIT', 'OFFSET', 'FETCH FIRST', 'UNION', 'EXCEPT', 'INTERSECT']
         }
       });
     });
@@ -4608,7 +4494,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['UNION']
+          suggestKeywords: ['UNION', 'EXCEPT', 'INTERSECT', 'OFFSET']
         }
       });
     });
@@ -4771,7 +4657,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         noErrors: true,
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['10', '100', '1000', '10000', '5000']
+          suggestKeywords: ['10', '100', '1000', '10000', '5000', 'ALL']
         }
       });
     });
@@ -5526,16 +5412,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: ' JOIN table3',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: [
-            'ON',
-            'FULL',
-            'FULL OUTER',
-            'INNER',
-            'LEFT',
-            'LEFT OUTER',
-            'RIGHT',
-            'RIGHT OUTER'
-          ],
+          suggestKeywords: ['ON', 'USING', 'FULL', 'FULL OUTER', 'INNER', 'LEFT', 'LEFT OUTER', 'RIGHT', 'RIGHT OUTER'],
           suggestJoinConditions: {
             prependOn: true,
             tables: [
@@ -5743,7 +5620,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['SELECT']
+          suggestKeywords: ['SELECT', 'VALUES']
         }
       });
     });
@@ -5754,7 +5631,7 @@ describe('flinkAutocompleteParser.js SELECT statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: true,
-          suggestKeywords: ['SELECT']
+          suggestKeywords: ['SELECT', 'VALUES']
         }
       });
     });

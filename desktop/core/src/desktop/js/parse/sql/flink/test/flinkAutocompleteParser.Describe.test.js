@@ -54,7 +54,7 @@ describe('flinkAutocompleteParser.js DESCRIBE statements', () => {
         lowerCase: false,
         suggestTables: {},
         suggestDatabases: { appendDot: true },
-        suggestKeywords: ['CATALOG', 'FUNCTION', 'JOB', 'MODEL']
+        suggestKeywords: ['CATALOG', 'DATABASE', 'EXTENDED', 'FUNCTION', 'JOB', 'MODEL']
       }
     });
   });
@@ -99,7 +99,7 @@ describe('flinkAutocompleteParser.js DESCRIBE statements', () => {
         lowerCase: false,
         suggestTables: {},
         suggestDatabases: { appendDot: true },
-        suggestKeywords: ['CATALOG', 'FUNCTION', 'JOB', 'MODEL']
+        suggestKeywords: ['CATALOG', 'DATABASE', 'EXTENDED', 'FUNCTION', 'JOB', 'MODEL']
       }
     });
   });

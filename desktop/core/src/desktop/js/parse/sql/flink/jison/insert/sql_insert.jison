@@ -16,7 +16,9 @@
 
 // Flink 2.2 INSERT statements (see flink_syntax.md)
 //
-// [EXECUTE] INSERT { INTO | OVERWRITE } [db_name.]table_name [PARTITION (...)] [(column_list)] { select | VALUES ... }
+// [EXECUTE] INSERT { INTO | OVERWRITE } [[catalog_name.]db_name.]table_name [PARTITION (...)] [(column_list)] query
+//
+// where the query can be SELECT ..., VALUES ..., TABLE table_name or a query in parentheses.
 // EXECUTE STATEMENT SET BEGIN insert_statement; ... END;
 //
 // Statements are split at ';' before parsing, the statements of a statement set are therefore handled one by one:
@@ -32,7 +34,7 @@ DataManipulation_EDIT
  : InsertStatement_EDIT
  | 'EXECUTE' 'CURSOR'
    {
-     parser.suggestKeywords(['INSERT INTO', 'INSERT OVERWRITE', 'STATEMENT SET BEGIN']);
+     parser.suggestKeywords(['INSERT INTO', 'INSERT OVERWRITE', 'PLAN', 'SELECT', 'STATEMENT SET BEGIN', 'WITH']);
    }
  | 'EXECUTE' 'STATEMENT' 'CURSOR'
    {
@@ -61,6 +63,9 @@ InsertStatement_EDIT
 
 InsertStatementBody
  : InsertTarget InsertSource
+ | InsertTarget InsertColumns InsertSource
+ | InsertTarget InsertColumns InsertQueryInParentheses
+ | InsertTarget InsertQueryInParentheses
  ;
 
 InsertStatementBody_EDIT
@@ -69,25 +74,30 @@ InsertStatementBody_EDIT
      parser.suggestKeywords(['INTO', 'OVERWRITE']);
    }
  | InsertTarget_EDIT
+ | InsertTarget_EDIT InsertColumns
  | InsertTarget 'CURSOR'
    {
-     var keywords = [];
-     if (!$1.partition && !$1.columns) {
-       keywords.push('PARTITION');
-     }
-     keywords.push('SELECT', 'VALUES', 'WITH');
-     parser.suggestKeywords(keywords);
+     parser.suggestKeywords($1.partition ? ['SELECT', 'VALUES', 'WITH'] : ['PARTITION', 'SELECT', 'VALUES', 'WITH']);
+   }
+ | InsertTarget InsertColumns 'CURSOR'
+   {
+     parser.suggestKeywords(['SELECT', 'VALUES', 'WITH']);
    }
  | InsertTarget InsertSource_EDIT
+ | InsertTarget InsertColumns InsertSource_EDIT
  | InsertTarget_EDIT InsertSource
+ | InsertTarget_EDIT InsertColumns InsertSource
+ | InsertTarget InsertColumns_EDIT
+ | InsertTarget InsertColumns_EDIT InsertSource
+ | InsertTarget '(' CommitLocations SimpleQuerySpecification_EDIT RightParenthesisOrError
  ;
 
 InsertTarget
- : InsertIntoOrOverwrite SchemaQualifiedTableIdentifier OptionalPartitionSpec OptionalParenthesizedColumnList
+ : InsertIntoOrOverwrite SchemaQualifiedTableIdentifier OptionalPartitionSpec
    {
      $2.owner = 'insert';
      parser.addTablePrimary($2);
-     $$ = { table: $2, partition: !!$3, columns: !!$4 };
+     $$ = { table: $2, partition: !!$3 };
    }
  ;
 
@@ -97,8 +107,8 @@ InsertTarget_EDIT
      parser.suggestTables();
      parser.suggestDatabases({ appendDot: true });
    }
- | InsertIntoOrOverwrite SchemaQualifiedTableIdentifier_EDIT OptionalPartitionSpec OptionalParenthesizedColumnList
- | InsertIntoOrOverwrite SchemaQualifiedTableIdentifier PartitionSpec_EDIT OptionalParenthesizedColumnList
+ | InsertIntoOrOverwrite SchemaQualifiedTableIdentifier_EDIT OptionalPartitionSpec
+ | InsertIntoOrOverwrite SchemaQualifiedTableIdentifier PartitionSpec_EDIT
    {
      $2.owner = 'insert';
      parser.addTablePrimary($2);
@@ -106,14 +116,24 @@ InsertTarget_EDIT
        parser.yy.result.suggestColumns.owner = 'insert';
      }
    }
- | InsertIntoOrOverwrite SchemaQualifiedTableIdentifier OptionalPartitionSpec ParenthesizedColumnList_EDIT
+ ;
+
+// The columns can be fields of rows, e.g. INSERT INTO t (a, b.c)
+InsertColumns
+ : ParenthesizedNestedColumnList
+ ;
+
+InsertColumns_EDIT
+ : ParenthesizedNestedColumnList_EDIT
    {
-     $2.owner = 'insert';
-     parser.addTablePrimary($2);
      if (parser.yy.result.suggestColumns) {
        parser.yy.result.suggestColumns.owner = 'insert';
      }
    }
+ ;
+
+InsertQueryInParentheses
+ : '(' CommitLocations SimpleQuerySpecification ')'
  ;
 
 InsertIntoOrOverwrite
@@ -122,19 +142,16 @@ InsertIntoOrOverwrite
  ;
 
 InsertSource
- : 'VALUES' InsertValuesList
- | CommitLocations QuerySpecification
+ : CommitLocations SimpleQuerySpecification
+ | CommitLocations 'TABLE' SchemaQualifiedTableIdentifier
  ;
 
 InsertSource_EDIT
- : CommitLocations QuerySpecification_EDIT
- ;
-
-InsertValuesList
- : ParenthesizedRowValuesList
- | InsertValuesList ',' ParenthesizedRowValuesList
- ;
-
-ParenthesizedRowValuesList
- : '(' InValueList ')'
+ : CommitLocations SimpleQuerySpecification_EDIT
+ | CommitLocations 'TABLE' 'CURSOR'
+   {
+     parser.suggestTables();
+     parser.suggestDatabases({ appendDot: true });
+   }
+ | CommitLocations 'TABLE' SchemaQualifiedTableIdentifier_EDIT
  ;

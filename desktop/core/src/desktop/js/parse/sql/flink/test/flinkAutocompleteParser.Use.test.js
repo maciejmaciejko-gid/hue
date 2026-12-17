@@ -53,7 +53,8 @@ describe('flinkAutocompleteParser.js USE statements', () => {
       afterCursor: '',
       expectedResult: {
         lowerCase: false,
-        suggestDatabases: {}
+        suggestDatabases: {},
+        suggestKeywords: ['CATALOG']
       }
     });
   });
@@ -65,7 +66,8 @@ describe('flinkAutocompleteParser.js USE statements', () => {
       afterCursor: '',
       expectedResult: {
         lowerCase: false,
-        suggestDatabases: {}
+        suggestDatabases: {},
+        suggestKeywords: ['CATALOG']
       }
     });
   });

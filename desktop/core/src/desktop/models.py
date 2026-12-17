@@ -1875,6 +1875,16 @@ class ClusterConfig(object):
     else:
       return name
 
+  def _get_dialect_properties(self, interpreter):
+    properties = interpreter.get('dialect_properties')
+
+    if interpreter['interface'] == 'flink':
+      # Only the flag is exposed, the other options contain e.g. the URL of the SQL Gateway
+      enabled = (interpreter.get('options') or {}).get('enable_syntax_check')
+      properties = dict(properties or {}, enable_syntax_check=str(enabled).lower() == 'true')
+
+    return properties
+
   def _get_editor(self):
     interpreters = []
 
@@ -1894,7 +1904,7 @@ class ClusterConfig(object):
           'is_sql': interpreter['is_sql'],
           'is_batchable': interpreter['dialect'] in ['hive', 'impala', 'trino'] or interpreter['interface'] in ['oozie', 'sqlalchemy'],
           'dialect': interpreter['dialect'],
-          'dialect_properties': interpreter.get('dialect_properties'),
+          'dialect_properties': self._get_dialect_properties(interpreter),
         })
 
     if SHOW_NOTEBOOKS.get():

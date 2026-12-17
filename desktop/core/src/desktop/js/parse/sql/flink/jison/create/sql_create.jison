@@ -87,10 +87,20 @@ CreateTableLeftPart
      parser.addNewTableLocation(@5, $5);
      $$ = { replace: true };
    }
- | 'REPLACE' 'TABLE' SchemaQualifiedObjectName
+ | 'REPLACE' 'TABLE' OptionalIfNotExists SchemaQualifiedObjectName
    {
-     parser.addNewTableLocation(@3, $3);
+     parser.addNewTableLocation(@4, $4);
      $$ = { replace: true };
+   }
+ | 'REPLACE' 'TEMPORARY' 'TABLE' OptionalIfNotExists SchemaQualifiedObjectName
+   {
+     parser.addNewTableLocation(@5, $5);
+     $$ = { replace: true, temporary: true };
+   }
+ | 'CREATE' 'OR' 'REPLACE' 'TEMPORARY' 'TABLE' SchemaQualifiedObjectName
+   {
+     parser.addNewTableLocation(@6, $6);
+     $$ = { replace: true, temporary: true };
    }
  ;
 
@@ -128,12 +138,14 @@ CreateTableLeftPart_EDIT
  | 'CREATE' 'TEMPORARY' 'TABLE' OptionalIfNotExists SchemaQualifiedObjectName_EDIT
  | 'CREATE' 'TABLE' OptionalIfNotExists SchemaQualifiedObjectName_EDIT
  | 'CREATE' 'OR' 'REPLACE' 'TABLE' SchemaQualifiedObjectName_EDIT
- | 'REPLACE' 'TABLE' SchemaQualifiedObjectName_EDIT
+ | 'REPLACE' 'TABLE' OptionalIfNotExists SchemaQualifiedObjectName_EDIT
  ;
 
 OptionalTableSchema
  :
  | '(' TableElementList ')'  -> true
+ // CREATE TABLE t (b, a) AS SELECT a, b FROM u, the columns of the query in a different order
+ | '(' ColumnList ')'        -> true
  ;
 
 TableSchema_EDIT
@@ -238,7 +250,7 @@ LikeOrAsSelect_EDIT
    }
  | 'AS' CommitLocations 'CURSOR'
    {
-     parser.suggestKeywords(['SELECT', 'WITH']);
+     parser.suggestKeywords(['SELECT', 'VALUES', 'WITH']);
    }
  | 'AS' CommitLocations QuerySpecification_EDIT
  ;
@@ -309,10 +321,10 @@ LikeOptionOverwritableTarget
  | 'WATERMARKS'
  ;
 
-// CREATE CATALOG [IF NOT EXISTS] catalog_name [COMMENT '...'] WITH (...)
+// CREATE CATALOG [IF NOT EXISTS] catalog_name [COMMENT '...'] [WITH (...)]
 
 CreateCatalogStatement
- : 'CREATE' 'CATALOG' OptionalIfNotExists RegularOrBacktickedIdentifier OptionalComment WithProperties
+ : 'CREATE' 'CATALOG' OptionalIfNotExists RegularOrBacktickedIdentifier OptionalComment OptionalWithProperties
  ;
 
 CreateCatalogStatement_EDIT
@@ -332,10 +344,15 @@ CreateCatalogStatement_EDIT
 // CREATE DATABASE [IF NOT EXISTS] db_name [COMMENT '...'] [WITH (...)]
 
 CreateDatabaseStatement
- : 'CREATE' 'DATABASE' OptionalIfNotExists RegularOrBacktickedIdentifier OptionalComment OptionalWithProperties
+ : 'CREATE' 'DATABASE' OptionalIfNotExists NewDatabaseName OptionalComment OptionalWithProperties
+ ;
+
+NewDatabaseName
+ : RegularOrBacktickedIdentifier
    {
-     parser.addNewDatabaseLocation(@4, [{ name: $4 }]);
+     parser.addNewDatabaseLocation(@1, [{ name: $1 }]);
    }
+ | RegularOrBacktickedIdentifier '.' RegularOrBacktickedIdentifier
  ;
 
 CreateDatabaseStatement_EDIT
@@ -345,16 +362,15 @@ CreateDatabaseStatement_EDIT
        parser.suggestKeywords(['IF NOT EXISTS']);
      }
    }
- | 'CREATE' 'DATABASE' OptionalIfNotExists 'CURSOR' RegularOrBacktickedIdentifier OptionalComment OptionalWithProperties
+ | 'CREATE' 'DATABASE' OptionalIfNotExists 'CURSOR' NewDatabaseName OptionalComment OptionalWithProperties
    {
      if (!$3) {
        parser.suggestKeywords(['IF NOT EXISTS']);
      }
    }
  | 'CREATE' 'DATABASE' OptionalIfNotExists_EDIT
- | 'CREATE' 'DATABASE' OptionalIfNotExists RegularOrBacktickedIdentifier OptionalComment 'CURSOR'
+ | 'CREATE' 'DATABASE' OptionalIfNotExists NewDatabaseName OptionalComment 'CURSOR'
    {
-     parser.addNewDatabaseLocation(@4, [{ name: $4 }]);
      parser.suggestKeywords($5 ? ['WITH'] : ['COMMENT', 'WITH']);
    }
  ;
@@ -397,7 +413,7 @@ CreateViewStatement_EDIT
    }
  | CreateViewLeftPart OptionalParenthesizedViewColumnList OptionalComment 'AS' CommitLocations 'CURSOR'
    {
-     parser.suggestKeywords(['SELECT', 'WITH']);
+     parser.suggestKeywords(['SELECT', 'VALUES', 'WITH']);
    }
  | CreateViewLeftPart OptionalParenthesizedViewColumnList OptionalComment 'AS' CommitLocations QuerySpecification_EDIT
  ;
@@ -443,7 +459,7 @@ ViewColumnList_EDIT
  ;
 
 // CREATE [TEMPORARY [SYSTEM]] FUNCTION [IF NOT EXISTS] [db_name.]function_name AS 'identifier'
-//   [LANGUAGE JAVA|SCALA|PYTHON] [USING JAR '<path>' [, JAR '<path>']*] [WITH (...)]
+//   [LANGUAGE JAVA|SCALA|PYTHON|SQL] [USING JAR '<path>' [, JAR '<path>']*] [WITH (...)]
 
 CreateFunctionStatement
  : CreateFunctionLeftPart OptionalIfNotExists SchemaQualifiedObjectName 'AS' QuotedValue OptionalLanguage
@@ -499,9 +515,11 @@ JarList
  ;
 
 // CREATE [TEMPORARY] MODEL [IF NOT EXISTS] [db_name.]model_name [INPUT (...) OUTPUT (...)] [COMMENT '...'] WITH (...)
+//   [AS query]
 
 CreateModelStatement
  : CreateModelLeftPart OptionalModelInputOutput OptionalComment WithProperties
+ | CreateModelLeftPart OptionalModelInputOutput OptionalComment WithProperties 'AS' CommitLocations QuerySpecification
  ;
 
 CreateModelStatement_EDIT
@@ -524,6 +542,15 @@ CreateModelStatement_EDIT
      keywords.push('WITH');
      parser.suggestKeywords(keywords);
    }
+ | CreateModelLeftPart OptionalModelInputOutput OptionalComment WithProperties 'CURSOR'
+   {
+     parser.suggestKeywords(['AS']);
+   }
+ | CreateModelLeftPart OptionalModelInputOutput OptionalComment WithProperties 'AS' CommitLocations 'CURSOR'
+   {
+     parser.suggestKeywords(['SELECT', 'VALUES', 'WITH']);
+   }
+ | CreateModelLeftPart OptionalModelInputOutput OptionalComment WithProperties 'AS' CommitLocations QuerySpecification_EDIT
  | CreateModelLeftPart 'INPUT' ParenthesizedModelColumnList 'CURSOR'
    {
      parser.suggestKeywords(['OUTPUT']);

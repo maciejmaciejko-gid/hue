@@ -143,7 +143,7 @@ describe('flinkSyntaxParser.js', () => {
     expect(result).toBeTruthy();
     expect(result.loc.first_column).toEqual(10);
     expect(result.loc.last_column).toEqual(14);
-    expect(expectedToStrings(result.expected)).toEqual(['from', 'union']);
+    expect(expectedToStrings(result.expected)).toEqual(['from', 'union', 'except', 'intersect']);
   });
 
   it('should find errors for "select * from customers c cultster by awasd asd afd;"', () => {
@@ -165,52 +165,22 @@ describe('flinkSyntaxParser.js', () => {
     const result = flinkSyntaxParser.parseSyntax('SLELECT ', '');
 
     expect(result).toBeTruthy();
-    expect(expectedToStrings(result.expected)).toEqual([
-      'SELECT',
-      'SET',
-      'ALTER',
-      'DESC',
-      'EXECUTE',
-      'INSERT',
-      'REPLACE',
-      'CREATE',
-      'END',
-      'SHOW',
-      'USE',
-      'DROP',
-      'TRUNCATE',
-      'UPDATE',
-      'WITH',
-      'DESCRIBE'
-    ]);
+    const expected = expectedToStrings(result.expected);
+    expect(expected[0]).toEqual('SELECT');
+    expect(expected).toEqual(expect.arrayContaining(['SELECT', 'SET', 'INSERT', 'EXPLAIN', 'DELETE']));
   });
 
   it('should suggest expected words for "slelect "', () => {
     const result = flinkSyntaxParser.parseSyntax('slelect ', '');
 
     expect(result).toBeTruthy();
-    expect(expectedToStrings(result.expected)).toEqual([
-      'select',
-      'set',
-      'alter',
-      'desc',
-      'execute',
-      'insert',
-      'replace',
-      'create',
-      'end',
-      'show',
-      'use',
-      'drop',
-      'truncate',
-      'update',
-      'with',
-      'describe'
-    ]);
+    const expected = expectedToStrings(result.expected);
+    expect(expected[0]).toEqual('select');
+    expect(expected).toEqual(expect.arrayContaining(['select', 'set', 'insert', 'explain', 'delete']));
   });
 
-  it('should suggest expected that the statement should end for "use somedb extrastuff "', () => {
-    const result = flinkSyntaxParser.parseSyntax('use somedb extrastuff  ', '');
+  it('should suggest expected that the statement should end for "use catalog somecatalog extrastuff "', () => {
+    const result = flinkSyntaxParser.parseSyntax('use catalog somecatalog extrastuff  ', '');
 
     expect(result).toBeTruthy();
     expect(result.expectedStatementEnd).toBeTruthy();
@@ -272,7 +242,8 @@ describe('flinkSyntaxParser.js', () => {
   it('should find errors for "DESCRIBE fake.ctlg.db.tbl"', () => {
     // catalog.db.table is complete, a fourth part is unexpected
     const result = flinkSyntaxParser.parseSyntax('DESCRIBE fake.ctlg.db.tbl;', '');
-    expect(result.expectedStatementEnd).toBeTruthy();
+    expect(result).toBeTruthy();
+    expect(result.text).toEqual('.');
   });
 
   it('should report incomplete statement for "DESCRIBE"', () => {

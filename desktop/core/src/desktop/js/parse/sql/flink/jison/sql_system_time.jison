@@ -22,14 +22,10 @@
 // The same clause without a join is used for time travel, e.g. FROM tbl FOR SYSTEM_TIME AS OF TIMESTAMP '2024-01-01 00:00:00'
 
 TablePrimary
- : TableOrQueryName ForSystemTime OptionalCorrelationName
+ : TableOrQueryName ForSystemTime OptionalTableAlias
    {
      $1.systemTime = true;
-     if ($3) {
-       $1.alias = $3.alias;
-       parser.addTableAliasLocation($3.location, $3.alias, $1.identifierChain);
-     }
-     parser.addTablePrimary($1);
+     parser.addTablePrimaryWithAlias($1, $3);
      $$ = { primary: $1 };
      if (!$3) {
        $$.suggestKeywords = ['AS'];
@@ -40,7 +36,7 @@ TablePrimary
 // The table isn't added as a table primary, so only the columns of the preceding tables are suggested. The time has to
 // be a time attribute of the left side of the join.
 TablePrimary_EDIT
- : TableOrQueryName ForSystemTime_EDIT OptionalCorrelationName
+ : TableOrQueryName ForSystemTime_EDIT OptionalTableAlias
  ;
 
 ForSystemTime
@@ -67,7 +63,10 @@ ForSystemTime_EDIT
  | 'FOR' 'SYSTEM_TIME' 'AS' 'OF' ValueExpression_EDIT
  ;
 
-// Timestamp literals, e.g. TIMESTAMP '2024-01-01 00:00:00'
+// Date and time literals, e.g. TIMESTAMP '2024-01-01 00:00:00'
 NonParenthesizedValueExpressionPrimary
- : 'TIMESTAMP' QuotedValue  -> { types: ['TIMESTAMP'] }
+ : 'TIMESTAMP' QuotedValue                              -> { types: ['TIMESTAMP'] }
+ | 'TIMESTAMP' 'WITH' 'LOCAL' 'TIME' 'ZONE' QuotedValue  -> { types: ['TIMESTAMP_LTZ'] }
+ | 'DATE' QuotedValue                                   -> { types: ['DATE'] }
+ | 'TIME' QuotedValue                                   -> { types: ['TIME'] }
  ;

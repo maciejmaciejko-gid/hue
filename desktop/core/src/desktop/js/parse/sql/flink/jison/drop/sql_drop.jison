@@ -32,10 +32,7 @@ DropStatement
  | 'DROP' OptionalTemporary 'MODEL' OptionalIfExists SchemaQualifiedObjectName
  | 'DROP' OptionalTemporary 'FUNCTION' OptionalIfExists SchemaQualifiedObjectName
  | 'DROP' TemporarySystem 'FUNCTION' OptionalIfExists SchemaQualifiedObjectName
- | 'DROP' 'DATABASE' OptionalIfExists DatabaseIdentifier OptionalRestrictOrCascade
-   {
-     parser.addDatabaseLocation(@4, [ { name: $4 } ]);
-   }
+ | 'DROP' 'DATABASE' OptionalIfExists QualifiedDatabaseName OptionalRestrictOrCascade
  | 'DROP' 'CATALOG' OptionalIfExists RegularOrBacktickedIdentifier
  ;
 
@@ -89,9 +86,8 @@ DropStatement_EDIT
    {
      parser.suggestDatabases();
    }
- | 'DROP' 'DATABASE' OptionalIfExists DatabaseIdentifier 'CURSOR'
+ | 'DROP' 'DATABASE' OptionalIfExists QualifiedDatabaseName 'CURSOR'
    {
-     parser.addDatabaseLocation(@4, [ { name: $4 } ]);
      parser.suggestKeywords(['CASCADE', 'RESTRICT']);
    }
  | 'DROP' 'CATALOG' OptionalIfExists 'CURSOR'

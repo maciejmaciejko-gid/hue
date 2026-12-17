@@ -246,7 +246,7 @@ describe('flinkAutocompleteParser.js CREATE statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['SELECT', 'WITH']
+          suggestKeywords: ['SELECT', 'VALUES', 'WITH']
         }
       });
     });
@@ -257,7 +257,7 @@ describe('flinkAutocompleteParser.js CREATE statements', () => {
         afterCursor: '',
         expectedResult: {
           lowerCase: false,
-          suggestKeywords: ['SELECT', 'WITH']
+          suggestKeywords: ['SELECT', 'VALUES', 'WITH']
         }
       });
     });

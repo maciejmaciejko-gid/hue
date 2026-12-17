@@ -15,18 +15,11 @@
 // limitations under the License.
 
 // Flink data types, e.g. INT, TIMESTAMP(3), ARRAY<STRING NOT NULL>, MAP<STRING, INT>, MULTISET<INT>,
-// ROW<`a` INT NOT NULL 'description', b ARRAY<STRING>>, ROW(a INT)
+// ROW<`a` INT NOT NULL 'description', b ARRAY<STRING>>, ROW(a INT), INT ARRAY, RAW('class', 'snapshot'),
+// STRUCTURED<'class', a INT>. INTEGER, NUMERIC, DEC, REAL and CHARACTER are aliases that are handled by the lexer.
 
 NonReservedKeyword
- : 'BINARY'
- | 'BYTES'
- | 'DATE'
- | 'LOCAL'
- | 'TIME'
- | 'TIMESTAMP_LTZ'
- | 'VARBINARY'
- | 'WITHOUT'
- | 'ZONE'
+ : 'ZONE'
  ;
 
 PrimitiveType
@@ -41,6 +34,10 @@ PrimitiveType
  | IntervalType
  | 'TIMESTAMP_LTZ' OptionalTypeLength
  | 'VARBINARY' OptionalTypeLength
+ | 'VARIANT'
+ | 'DOUBLE' 'PRECISION'
+ | 'CHAR' 'VARYING' OptionalTypeLength
+ | 'RAW' '(' QuotedValue ',' QuotedValue ')'
  ;
 
 // INTERVAL YEAR [(p)] [TO MONTH], INTERVAL DAY [(p1)] [TO SECOND [(p2)]] etc.
@@ -75,6 +72,9 @@ ColumnDataType
  | MapType
  | RowType
  | MultisetType
+ | StructuredType
+ | ColumnDataType 'ARRAY'
+ | ColumnDataType 'MULTISET'
  ;
 
 ColumnDataType_EDIT
@@ -129,6 +129,12 @@ MapType_EDIT
 RowType
  : 'ROW' '<' RowFieldList '>'
  | 'ROW' '(' RowFieldList ')'
+ | 'EMPTY_ROW_TYPE'
+ ;
+
+StructuredType
+ : 'STRUCTURED' '<' QuotedValue '>'
+ | 'STRUCTURED' '<' QuotedValue ',' RowFieldList '>'
  ;
 
 RowType_EDIT

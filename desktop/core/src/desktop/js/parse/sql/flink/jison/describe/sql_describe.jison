@@ -31,7 +31,12 @@ DescribeStatement
    }
  // DESCRIBE catalog.db.table, Hue only knows the databases and tables of the current catalog so the table isn't
  // added as a table primary.
- | DescribeKeyword RegularOrBacktickedIdentifier '.' RegularOrBacktickedIdentifier '.' RegularOrBacktickedIdentifier
+ | DescribeKeyword 'EXTENDED' SchemaQualifiedTableIdentifier
+   {
+     parser.addTablePrimary($3);
+   }
+ | DescribeKeyword 'DATABASE' QualifiedDatabaseName
+ | DescribeKeyword 'DATABASE' 'EXTENDED' QualifiedDatabaseName
  | DescribeKeyword 'CATALOG' RegularOrBacktickedIdentifier
  | DescribeKeyword 'CATALOG' 'EXTENDED' RegularOrBacktickedIdentifier
  | DescribeKeyword 'FUNCTION' SchemaQualifiedObjectName
@@ -46,9 +51,25 @@ DescribeStatement_EDIT
    {
      parser.suggestTables();
      parser.suggestDatabases({ appendDot: true });
-     parser.suggestKeywords(['CATALOG', 'FUNCTION', 'JOB', 'MODEL']);
+     parser.suggestKeywords(['CATALOG', 'DATABASE', 'EXTENDED', 'FUNCTION', 'JOB', 'MODEL']);
    }
  | DescribeKeyword SchemaQualifiedTableIdentifier_EDIT
+ | DescribeKeyword 'EXTENDED' 'CURSOR'
+   {
+     parser.suggestTables();
+     parser.suggestDatabases({ appendDot: true });
+   }
+ | DescribeKeyword 'EXTENDED' SchemaQualifiedTableIdentifier_EDIT
+ | DescribeKeyword 'DATABASE' 'CURSOR'
+   {
+     parser.suggestDatabases();
+     parser.suggestKeywords(['EXTENDED']);
+   }
+ | DescribeKeyword 'DATABASE' 'EXTENDED' 'CURSOR'
+   {
+     parser.suggestDatabases();
+   }
+ | DescribeKeyword 'DATABASE' SchemaQualifiedObjectName_EDIT
  | DescribeKeyword 'CATALOG' 'CURSOR'
    {
      parser.suggestKeywords(['EXTENDED']);

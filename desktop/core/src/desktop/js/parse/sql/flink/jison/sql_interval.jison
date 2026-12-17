@@ -18,17 +18,13 @@
 // and window table-valued functions
 
 NonReservedKeyword
- : 'DAY'
- | 'DAYS'
- | 'HOUR'
+ : 'DAYS'
  | 'HOURS'
- | 'MINUTE'
  | 'MINUTES'
- | 'MONTH'
  | 'MONTHS'
- | 'SECOND'
+ | 'QUARTER'
  | 'SECONDS'
- | 'YEAR'
+ | 'WEEK'
  | 'YEARS'
  ;
 
@@ -41,16 +37,34 @@ NonParenthesizedValueExpressionPrimary_EDIT
  ;
 
 IntervalLiteral
- : 'INTERVAL' QuotedValue IntervalUnit
- | 'INTERVAL' QuotedValue IntervalUnit 'TO' IntervalUnit
+ : 'INTERVAL' OptionalIntervalSign IntervalValue IntervalUnit OptionalIntervalPrecision %prec INTERVAL_WITHOUT_RANGE
+ | 'INTERVAL' OptionalIntervalSign IntervalValue IntervalUnit OptionalIntervalPrecision 'TO' IntervalUnit OptionalIntervalPrecision
+ ;
+
+OptionalIntervalSign
+ :
+ | '-'
+ | 'ARITHMETIC_OPERATOR'
+ ;
+
+IntervalValue
+ : QuotedValue
+ | 'UNSIGNED_INTEGER'
+ ;
+
+// DAY(3) or SECOND(3, 2)
+OptionalIntervalPrecision
+ :
+ | '(' 'UNSIGNED_INTEGER' ')'
+ | '(' 'UNSIGNED_INTEGER' ',' 'UNSIGNED_INTEGER' ')'
  ;
 
 IntervalLiteral_EDIT
- : 'INTERVAL' QuotedValue 'CURSOR'
+ : 'INTERVAL' OptionalIntervalSign IntervalValue 'CURSOR'
    {
      parser.suggestKeywords(['DAY', 'HOUR', 'MINUTE', 'MONTH', 'SECOND', 'YEAR']);
    }
- | 'INTERVAL' QuotedValue IntervalUnit 'TO' 'CURSOR'
+ | 'INTERVAL' OptionalIntervalSign IntervalValue IntervalUnit OptionalIntervalPrecision 'TO' 'CURSOR'
    {
      parser.suggestKeywords(['DAY', 'HOUR', 'MINUTE', 'MONTH', 'SECOND']);
    }
@@ -67,7 +81,11 @@ IntervalUnit
  | 'MONTH'
  | 'MONTHS'
  | 'SECOND'
+ | 'QUARTER'
+ | 'QUARTERS'
  | 'SECONDS'
+ | 'WEEK'
+ | 'WEEKS'
  | 'YEAR'
  | 'YEARS'
  ;

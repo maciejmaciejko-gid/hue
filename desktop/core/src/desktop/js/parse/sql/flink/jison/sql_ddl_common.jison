@@ -16,28 +16,26 @@
 
 // Shared parts of the Flink DDL statements (see flink_syntax.md)
 
-// Keywords that are commonly used as identifiers (e.g. column names) and that aren't ambiguous where they are used as
-// keywords.
+// The non-reserved keywords of Flink, they can be used as identifiers (e.g. column names) without backticks. See
+// sql_lenient_identifiers.jison and sql_strict_identifiers.jison for the reserved ones.
 NonReservedKeyword
  : 'ADD'
  | 'AFTER'
- | 'BEGIN'
- | 'BUCKETS'
+ | 'CASCADE'
+ | 'DATABASE'
+ | 'FOLLOWING'
+ | 'PRECEDING'
+ | 'PURGE'
+ | 'SCHEMA'
+ | 'UNBOUNDED'
+ | 'VIEW'
  | 'CATALOG'
- | 'CATALOGS'
  | 'COLUMNS'
  | 'CONSTRAINTS'
- | 'DATABASES'
- | 'DISTRIBUTED'
- | 'DISTRIBUTION'
  | 'ENFORCED'
  | 'EXCLUDING'
- | 'EXTENDED'
  | 'FIRST'
- | 'FUNCTIONS'
  | 'GENERATED'
- | 'HASH'
- | 'ILIKE'
  | 'INCLUDING'
  | 'INPUT'
  | 'JAR'
@@ -46,41 +44,25 @@ NonReservedKeyword
  | 'JOB'
  | 'JOBS'
  | 'KEY'
- | 'LANGUAGE'
- | 'MATERIALIZED'
  | 'METADATA'
  | 'MODEL'
- | 'MODELS'
- | 'MODIFY'
- | 'MODULES'
  | 'OPTIONS'
  | 'OUTPUT'
  | 'OVERWRITE'
  | 'OVERWRITING'
  | 'PARTITIONED'
  | 'PARTITIONS'
- | 'PROCEDURES'
  | 'PYTHON'
- | 'RENAME'
  | 'REPLACE'
- | 'RESET'
  | 'RESTRICT'
- | 'SCALA'
- | 'STATEMENT'
- | 'SYSTEM'
- | 'TABLES'
  | 'TEMPORARY'
- | 'USER'
- | 'VIEWS'
  | 'VIRTUAL'
- | 'WATERMARK'
- | 'WATERMARKS'
  ;
 
 DataDefinition_EDIT
  : 'CREATE' 'CURSOR'
    {
-     parser.suggestKeywords(['CATALOG', 'DATABASE', 'FUNCTION', 'MODEL', 'OR REPLACE TABLE', 'TABLE', 'TEMPORARY FUNCTION',
+     parser.suggestKeywords(['CATALOG', 'DATABASE', 'FUNCTION', 'MATERIALIZED TABLE', 'MODEL', 'OR REPLACE TABLE', 'TABLE', 'TEMPORARY FUNCTION',
        'TEMPORARY MODEL', 'TEMPORARY SYSTEM FUNCTION', 'TEMPORARY TABLE', 'TEMPORARY VIEW', 'VIEW']);
    }
  | 'CREATE' 'TEMPORARY' 'CURSOR'
@@ -105,7 +87,7 @@ DataDefinition_EDIT
    }
  | 'DROP' 'CURSOR'
    {
-     parser.suggestKeywords(['CATALOG', 'DATABASE', 'FUNCTION', 'MODEL', 'TABLE', 'TEMPORARY FUNCTION', 'TEMPORARY MODEL',
+     parser.suggestKeywords(['CATALOG', 'DATABASE', 'FUNCTION', 'MATERIALIZED TABLE', 'MODEL', 'TABLE', 'TEMPORARY FUNCTION', 'TEMPORARY MODEL',
        'TEMPORARY SYSTEM FUNCTION', 'TEMPORARY TABLE', 'TEMPORARY VIEW', 'VIEW']);
    }
  | 'DROP' 'TEMPORARY' 'CURSOR'
@@ -118,7 +100,7 @@ DataDefinition_EDIT
    }
  | 'ALTER' 'CURSOR'
    {
-     parser.suggestKeywords(['CATALOG', 'DATABASE', 'FUNCTION', 'MODEL', 'TABLE', 'TEMPORARY FUNCTION',
+     parser.suggestKeywords(['CATALOG', 'DATABASE', 'FUNCTION', 'MATERIALIZED TABLE', 'MODEL', 'TABLE', 'TEMPORARY FUNCTION',
        'TEMPORARY SYSTEM FUNCTION', 'VIEW']);
    }
  | 'ALTER' 'TEMPORARY' 'CURSOR'
@@ -141,9 +123,20 @@ TemporarySystem
  : 'TEMPORARY' 'SYSTEM'
  ;
 
-// [db_name.]object_name of new tables, views and databases or of functions and models
+// [[catalog_name.]db_name.]object_name of new tables, views and databases or of functions and models
 SchemaQualifiedObjectName
- : RegularOrBacktickedIdentifier                                    -> [{ name: $1 }]
+ : RegularOrBacktickedIdentifier                                                                       -> [{ name: $1 }]
+ | RegularOrBacktickedIdentifier '.' RegularOrBacktickedIdentifier                                     -> [{ name: $1 }, { name: $3 }]
+ | RegularOrBacktickedIdentifier '.' RegularOrBacktickedIdentifier '.' RegularOrBacktickedIdentifier  -> [{ name: $1 }, { name: $3 }, { name: $5 }]
+ ;
+
+// [catalog_name.]db_name
+QualifiedDatabaseName
+ : RegularOrBacktickedIdentifier
+   {
+     parser.addDatabaseLocation(@1, [ { name: $1 } ]);
+     $$ = [{ name: $1 }];
+   }
  | RegularOrBacktickedIdentifier '.' RegularOrBacktickedIdentifier  -> [{ name: $1 }, { name: $3 }]
  ;
 
@@ -218,7 +211,7 @@ OptionalLanguage
 OptionalLanguage_EDIT
  : 'LANGUAGE' 'CURSOR'
    {
-     parser.suggestKeywords(['JAVA', 'PYTHON', 'SCALA']);
+     parser.suggestKeywords(['JAVA', 'PYTHON', 'SCALA', 'SQL']);
    }
  ;
 
@@ -226,6 +219,7 @@ ProgrammingLanguage
  : 'JAVA'
  | 'PYTHON'
  | 'SCALA'
+ | 'SQL'
  ;
 
 // DISTRIBUTED BY [HASH | RANGE] (columns) [INTO n BUCKETS] | DISTRIBUTED INTO n BUCKETS (or DISTRIBUTION for ALTER)
@@ -363,9 +357,46 @@ OptionalVirtual
  | 'VIRTUAL'  -> true
  ;
 
-// WATERMARK FOR rowtime_column AS expression
+// WATERMARK FOR rowtime_column AS expression, the column can be a field of a row
 WatermarkDefinition
  : 'WATERMARK' 'FOR' ColumnIdentifier 'AS' ValueExpression
+ | 'WATERMARK' 'FOR' NestedColumnIdentifier 'AS' ValueExpression
+ ;
+
+// Fields of rows, e.g. a.b
+NestedColumnIdentifier
+ : ColumnIdentifier '.' DerivedColumnChain
+ ;
+
+ParenthesizedNestedColumnList
+ : '(' NestedColumnList ')'
+ ;
+
+ParenthesizedNestedColumnList_EDIT
+ : '(' NestedColumnList_EDIT RightParenthesisOrError
+ ;
+
+NestedColumnList
+ : DerivedColumnChain
+ | NestedColumnList ',' DerivedColumnChain
+ ;
+
+NestedColumnList_EDIT
+ : NestedColumn_EDIT
+ | NestedColumn_EDIT ',' NestedColumnList
+ | NestedColumnList ',' NestedColumn_EDIT
+ | NestedColumnList ',' NestedColumn_EDIT ',' NestedColumnList
+ ;
+
+NestedColumn_EDIT
+ : AnyCursor
+   {
+     parser.suggestColumns();
+   }
+ | DerivedColumnChain '.' PartialBacktickedIdentifierOrPartialCursor
+   {
+     parser.suggestColumns({ identifierChain: $1 });
+   }
  ;
 
 WatermarkDefinition_EDIT

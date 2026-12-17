@@ -28,10 +28,7 @@ AlterStatement
  : AlterTableLeftSide AlterTableAction
  | AlterViewLeftSide 'RENAME' 'TO' RegularOrBacktickedIdentifier
  | AlterViewLeftSide 'AS' CommitLocations QuerySpecification
- | 'ALTER' 'DATABASE' DatabaseIdentifier 'SET' ParenthesizedPropertyAssignmentList
-   {
-     parser.addDatabaseLocation(@3, [ { name: $3 } ]);
-   }
+ | 'ALTER' 'DATABASE' QualifiedDatabaseName 'SET' ParenthesizedPropertyAssignmentList
  | 'ALTER' 'CATALOG' RegularOrBacktickedIdentifier AlterCatalogAction
  | 'ALTER' OptionalTemporary 'FUNCTION' AlterFunctionRightPart
  | 'ALTER' TemporarySystem 'FUNCTION' AlterFunctionRightPart
@@ -84,9 +81,8 @@ AlterStatement_EDIT
    }
  | AlterViewLeftSide 'AS' CommitLocations QuerySpecification_EDIT
  | 'ALTER' 'DATABASE' DatabaseIdentifier_EDIT
- | 'ALTER' 'DATABASE' DatabaseIdentifier 'CURSOR'
+ | 'ALTER' 'DATABASE' QualifiedDatabaseName 'CURSOR'
    {
-     parser.addDatabaseLocation(@3, [ { name: $3 } ]);
      parser.suggestKeywords(['SET']);
    }
  | 'ALTER' 'CATALOG' RegularOrBacktickedIdentifier 'CURSOR'
@@ -127,14 +123,12 @@ AlterTableAction
  | 'MODIFY' SchemaComponent
  | 'MODIFY' '(' SchemaComponentList ')'
  | 'MODIFY' 'DISTRIBUTION' DistributionRightPart
- // DROP WATERMARK and DROP DISTRIBUTION parse as DROP ColumnIdentifier: WATERMARK and DISTRIBUTION
- // are non-reserved keywords, so both forms are accepted without a separate (conflicting) rule.
- | 'DROP' ColumnIdentifier
- | 'DROP' ParenthesizedColumnList
+ | 'DROP' DerivedColumnChain
+ | 'DROP' ParenthesizedNestedColumnList
  | 'DROP' 'PRIMARY' 'KEY'
  | 'DROP' 'CONSTRAINT' RegularOrBacktickedIdentifier
  | 'DROP' OptionalIfExists DropPartitionList
- | 'RENAME' ColumnIdentifier 'TO' RegularOrBacktickedIdentifier
+ | 'RENAME' DerivedColumnChain 'TO' DerivedColumnChain
  | 'RENAME' 'TO' RegularOrBacktickedIdentifier
  | 'SET' ParenthesizedPropertyAssignmentList
  | 'RESET' ParenthesizedPropertyKeyList
@@ -175,7 +169,11 @@ AlterTableAction_EDIT
      parser.suggestKeywords(['CONSTRAINT', 'DISTRIBUTION', 'IF EXISTS PARTITION', 'PARTITION', 'PRIMARY KEY',
        'WATERMARK']);
    }
- | 'DROP' ParenthesizedColumnList_EDIT
+ | 'DROP' DerivedColumnChain '.' PartialBacktickedIdentifierOrPartialCursor
+   {
+     parser.suggestColumns({ identifierChain: $2 });
+   }
+ | 'DROP' ParenthesizedNestedColumnList_EDIT
  | 'DROP' 'PRIMARY' 'CURSOR'
    {
      parser.suggestKeywords(['KEY']);
@@ -187,7 +185,7 @@ AlterTableAction_EDIT
      parser.suggestColumns();
      parser.suggestKeywords(['TO']);
    }
- | 'RENAME' ColumnIdentifier 'CURSOR'
+ | 'RENAME' DerivedColumnChain 'CURSOR'
    {
      parser.suggestKeywords(['TO']);
    }
@@ -213,8 +211,10 @@ SchemaComponentList_EDIT
    }
  ;
 
+// The columns can be fields of rows, e.g. ADD a.b INT AFTER a.c
 SchemaComponent
  : ColumnDefinition OptionalColumnPosition
+ | NestedColumnIdentifier ColumnDefinitionBody OptionalColumnPosition
  | TableConstraint
  | WatermarkDefinition
  ;
@@ -240,7 +240,7 @@ SchemaComponent_EDIT
 OptionalColumnPosition
  :
  | 'FIRST'                      -> true
- | 'AFTER' ColumnIdentifier     -> true
+ | 'AFTER' DerivedColumnChain     -> true
  ;
 
 AddPartitionList

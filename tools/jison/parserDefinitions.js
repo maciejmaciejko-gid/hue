@@ -96,6 +96,17 @@ const FIXED_PARSER_DEFINITIONS = {
         SQL_STATEMENTS_PARSER_JSDOC + 'parse: function parse'
       )}\nexport default sqlStatementsParser;\n`
   },
+  flinkStatementsParser: {
+    sources: [`${PARSER_FOLDER}/jison/flinkStatementsParser.jison`],
+    targetJison: 'flinkStatementsParser.jison',
+    outputFolder: PARSER_FOLDER,
+    parserName: 'flinkStatementsParser',
+    afterParse: async contents =>
+      `${LICENSE}${contents.replace(
+        'parse: function parse',
+        SQL_STATEMENTS_PARSER_JSDOC + 'parse: function parse'
+      )}\nexport default flinkStatementsParser;\n`
+  },
   hplsqlStatementsParser: {
     sources: [`${PARSER_FOLDER}/jison/hplsqlStatementsParser.jison`],
     targetJison: 'hplsqlStatementsParser.jison',

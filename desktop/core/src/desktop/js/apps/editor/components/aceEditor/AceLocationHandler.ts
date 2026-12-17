@@ -779,7 +779,8 @@ export default class AceLocationHandler implements Disposable {
       this.sqlSyntaxWorkerSub &&
       (this.getDialect() === IMPALA_DIALECT ||
         this.getDialect() === HIVE_DIALECT ||
-        this.getDialect() === SPARKSQL_DIALECT)
+        this.getDialect() === SPARKSQL_DIALECT ||
+        this.executor.connector().dialect_properties?.enable_syntax_check)
     ) {
       const AceRange = ace.require('ace/range').Range;
       const editorChangeTime = this.editor.lastChangeTime;

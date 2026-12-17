@@ -22,7 +22,7 @@ The full syntax supported by the editor is described in
 | ----------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
 | write Flink DDL (`WATERMARK`, `METADATA`, `DISTRIBUTED BY`) | generic grammar without the Flink-specific syntax      | suggestions and validation based on the Flink 2.2 syntax                                         |
 | use the `TUMBLE`, `HOP`, `CUMULATE` and `SESSION` windows   | not supported                                          | suggestions for the arguments and for the `window_start`, `window_end` and `window_time` columns |
-| join a stream with a lookup table (`FOR SYSTEM_TIME AS OF`) | reported as a syntax error                             | suggestions for the clause, the time column and the alias of the lookup table                    |
+| join a stream with a lookup table (`FOR SYSTEM_TIME AS OF`) | no suggestions after the clause                        | suggestions for the clause, the time column and the alias of the lookup table                    |
 | drill down into `ROW`, `ARRAY` and `MAP`                    | no nested fields                                       | fields are suggested at any level, e.g. `a.info.items[1].geo.`                                   |
 | use a CTE column with a nested type                         | no fields after the alias                              | `s.alt_1.` suggests the fields of the source type                                                |
 | see the full type of a column                               | only `row`                                             | the full type, formatted with indentation on hover                                               |
@@ -38,20 +38,29 @@ The full syntax supported by the editor is described in
 
 ### 1. Flink SQL syntax in the editor
 
-The Flink parser has its own DDL and DML grammar instead of the shared generic one.
+The Flink parsers have their own grammar, checked against a Flink 2.2 SQL Gateway, instead of the shared generic one.
 
 - `CREATE`, `REPLACE`, `ALTER` and `DROP` for tables, views, databases, catalogs, functions and models, as far as Flink
   supports them.
 - Column definitions: `WATERMARK FOR`, `METADATA FROM … VIRTUAL`, computed columns, `PRIMARY KEY … NOT ENFORCED`, and the
   table clauses `DISTRIBUTED BY`, `PARTITIONED BY`, `WITH (…)` and `LIKE`.
-- `INSERT INTO` / `INSERT OVERWRITE` and `EXECUTE STATEMENT SET`.
+- `INSERT`, `UPDATE`, `DELETE`, `CALL`, `ANALYZE TABLE`, `EXPLAIN`, `COMPILE PLAN`, `SET` / `RESET`, `USE CATALOG`,
+  `STOP JOB` and `EXECUTE STATEMENT SET`.
+- `CREATE`, `ALTER` and `DROP MATERIALIZED TABLE`.
+- Queries: window functions with and without `TABLE(…)`, `LATERAL TABLE`, process table functions, `MATCH_RECOGNIZE`,
+  `INTERSECT` / `EXCEPT`, `VALUES`, scalar sub-queries, `JOIN … USING`, `WINDOW`, `QUALIFY`, `FILTER`, `GROUPING SETS`,
+  `OVER` with a time range, `OFFSET` / `FETCH`.
+- Functions with a special syntax, e.g. `EXTRACT(DAY FROM ts)`, `TRY_CAST`, `JSON_VALUE(… RETURNING …)`.
+- Names with a catalog, `catalog.database.table`, are accepted everywhere.
 - `SHOW …` and `DESCRIBE …`, including `SHOW TABLES IN catalog.database`.
 - Lookup and temporal joins: `JOIN tbl FOR SYSTEM_TIME AS OF o.proc_time AS t ON …`. The clause is suggested after the
   joined table, followed by the columns of the left side of the join.
 - Data types: `ROW<>`, `ARRAY<>`, `MAP<>`, `MULTISET<>`, `TIMESTAMP_LTZ`, `INTERVAL`.
-- Words that Flink doesn't reserve (e.g. `model`, `job`, `catalog`, `watermark`) can be used as regular names.
+- Words that Flink doesn't reserve (e.g. `model`, `job`, `catalog`, `schema`) can be used as regular names. Reserved ones
+  (e.g. `user`, `value`, `date`) are inserted with backticks by autocomplete.
+- Statements are split as in Flink: comments can end with `**/` and a backslash doesn't escape a quote.
 
-**Use case:** create a Kafka table without false syntax errors and with keyword suggestions.
+**Use case:** create a Kafka table with keyword suggestions.
 
 ```sql
 CREATE TABLE orders (
@@ -88,7 +97,7 @@ GROUP BY window_start, window_end;
 - The backend returns the full structure of `ROW`, `ARRAY`, `MAP` and `MULTISET`, so the fields can be expanded in
   autocomplete, the left panel and the table preview.
 - The fields of an array element or a map value are suggested after `[1]` or `['key']`, as required by the Flink syntax.
-- `column[1].*` isn't suggested and is marked as an error, because Flink rejects such queries.
+- `column[1].*` isn't suggested, because Flink rejects such queries.
 - Column names with dots are supported, e.g. `` `col.a`.x ``.
 - Sample data can be fetched for a single nested field.
 
@@ -201,7 +210,7 @@ suggestions for that table disappeared.
 [[[flink]]]
 name=Flink
 interface=flink
-options='{"url": "http://localhost:8083", "default_catalog": "default_catalog", "default_database": "default_database", "session_cluster_url": "http://localhost:8081", "list_all_functions": false}'
+options='{"url": "http://localhost:8083", "default_catalog": "default_catalog", "default_database": "default_database", "session_cluster_url": "http://localhost:8081", "list_all_functions": false, "enable_syntax_check": false}'
 ```
 
 | Option                | New | Description                                                                                                                                               |
@@ -211,6 +220,7 @@ options='{"url": "http://localhost:8083", "default_catalog": "default_catalog", 
 | `default_database`    | no  | database set when a session starts                                                                                                                        |
 | `session_cluster_url` | yes | address of the Flink UI used for the link in the logs, which show `undefined` without it                                                                  |
 | `list_all_functions`  | yes | `true`: functions of all catalogs and databases, regardless of the selection in the UI; `false` (default): functions of the selected catalog and database |
+| `enable_syntax_check` | yes | `true`: syntax errors are underlined in the editor; `false` (default): no underlining. Hue has to be restarted after a change                             |
 
 Setting `allow_sample_data_from_views=true` in the `[metastore]` section enables automatic samples of views. It applies to
 all dialects, not just Flink.
@@ -235,14 +245,18 @@ all dialects, not just Flink.
 
 **Autocomplete**
 
-- Tables of other catalogs (`catalog.database.table`) aren't suggested, and such names are marked as syntax errors in
-  `SELECT`, `INSERT` and `DROP`. Select the catalog in the panel and use `database.table` instead.
+- Tables of other catalogs (`catalog.database.table`) and their columns aren't suggested. Select the catalog in the panel
+  to get suggestions for it.
+- With `enable_syntax_check` some statements that Flink accepts are underlined too, e.g. `ADD JAR` and the module
+  statements. They can still be executed.
+- There are no suggestions for `BEGIN STATEMENT SET`, `ADD JAR` and the module statements. A statement set
+  has to be selected as a whole to be executed. The other exceptions are listed in
+  [FLINK_SYNTAX_SUPPORT.md](FLINK_SYNTAX_SUPPORT.md#scope-and-limitations).
 - Fields aren't suggested for columns created from expressions, e.g. `upper(x) AS y`.
 - `s.` doesn't list the columns of a sub-query with an asterisk, `FROM (SELECT * …) s`. It works for CTEs.
 
 **Catalogs**
 
-- The editor marks `USE CATALOG a` and `USE a.b` as syntax errors, but they can be executed and work as expected.
 - All the editors and browser tabs of a user share one Flink session, which is switched to the catalog and database of
   the editor before each query.
 - If the next query starts before the panel has followed a `USE CATALOG`, it runs in the previous catalog, the one shown

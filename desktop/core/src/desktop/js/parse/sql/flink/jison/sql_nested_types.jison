@@ -130,18 +130,27 @@ RightSquareBracketOrError
  | error
  ;
 
-// Value constructors, e.g. ROW(1, 'a'), ARRAY[1, 2], MAP['a', 1]
+// Value constructors, e.g. ROW(1, 'a'), ARRAY[1, 2], MAP['a', 1], their fields and elements can be accessed, see ResultAccess
 ArbitraryFunctionName
  : 'ROW'
  ;
 
-NonParenthesizedValueExpressionPrimary
- : 'ARRAY' '[' ValueExpressionList ']'  -> { types: [ 'ARRAY' ] }
- | 'MAP' '[' ValueExpressionList ']'    -> { types: [ 'MAP' ] }
+FunctionCall
+ : 'ARRAY' SubQueryInParentheses             -> { types: [ 'ARRAY' ] }
+ | 'MAP' SubQueryInParentheses               -> { types: [ 'MAP' ] }
+ | 'MULTISET' SubQueryInParentheses          -> { types: [ 'MULTISET' ] }
+ | 'ARRAY' '[' ValueExpressionList ']'     -> { types: [ 'ARRAY' ] }
+ | 'ARRAY' '[' ']'                         -> { types: [ 'ARRAY' ] }
+ | 'MAP' '[' ValueExpressionList ']'       -> { types: [ 'MAP' ] }
+ | 'MAP' '[' ']'                           -> { types: [ 'MAP' ] }
+ | 'MULTISET' '[' ValueExpressionList ']'  -> { types: [ 'MULTISET' ] }
  ;
 
-NonParenthesizedValueExpressionPrimary_EDIT
- : 'ARRAY' '[' AnyCursor RightSquareBracketOrError
+FunctionCall_EDIT
+ : 'ARRAY' SubQueryInParentheses_EDIT     -> { types: [ 'ARRAY' ] }
+ | 'MAP' SubQueryInParentheses_EDIT       -> { types: [ 'MAP' ] }
+ | 'MULTISET' SubQueryInParentheses_EDIT  -> { types: [ 'MULTISET' ] }
+ | 'ARRAY' '[' AnyCursor RightSquareBracketOrError
    {
      parser.valueExpressionSuggest();
      $$ = { types: [ 'ARRAY' ] };
@@ -153,6 +162,12 @@ NonParenthesizedValueExpressionPrimary_EDIT
      $$ = { types: [ 'MAP' ] };
    }
  | 'MAP' '[' ValueExpressionList_EDIT RightSquareBracketOrError    -> { types: [ 'MAP' ] }
+ | 'MULTISET' '[' AnyCursor RightSquareBracketOrError
+   {
+     parser.valueExpressionSuggest();
+     $$ = { types: [ 'MULTISET' ] };
+   }
+ | 'MULTISET' '[' ValueExpressionList_EDIT RightSquareBracketOrError  -> { types: [ 'MULTISET' ] }
  ;
 
 // CAST to a nested type, e.g. CAST(x AS ROW<a INT>)
@@ -166,10 +181,15 @@ CastFunction_EDIT
  ;
 
 NestedDataType
- : ArrayType     -> 'ARRAY'
- | MapType       -> 'MAP'
- | RowType       -> 'ROW'
- | MultisetType  -> 'MULTISET'
+ : ArrayType                  -> 'ARRAY'
+ | MapType                    -> 'MAP'
+ | RowType                    -> 'ROW'
+ | MultisetType               -> 'MULTISET'
+ | StructuredType             -> 'STRUCTURED'
+ | PrimitiveType 'ARRAY'      -> 'ARRAY'
+ | PrimitiveType 'MULTISET'   -> 'MULTISET'
+ | NestedDataType 'ARRAY'     -> 'ARRAY'
+ | NestedDataType 'MULTISET'  -> 'MULTISET'
  ;
 
 NestedDataType_EDIT
@@ -181,10 +201,19 @@ NestedDataType_EDIT
 
 // Expanding arrays, maps and multisets into rows, e.g. "SELECT * FROM tbl CROSS JOIN UNNEST(tbl.arr) AS u (x)"
 TablePrimary
- : 'UNNEST' '(' ValueExpressionList ')' OptionalCorrelationName OptionalParenthesizedColumnList
+ : 'UNNEST' '(' ValueExpressionList ')' OptionalTableAlias
    {
      $$ = { primary: { unnest: true } };
+     parser.addFunctionTablePrimary($5);
      if (!$5) {
+       $$.suggestKeywords = ['AS', 'WITH ORDINALITY'];
+     }
+   }
+ | 'UNNEST' '(' ValueExpressionList ')' 'WITH_ORDINALITY' OptionalTableAlias
+   {
+     $$ = { primary: { unnest: true } };
+     parser.addFunctionTablePrimary($6);
+     if (!$6) {
        $$.suggestKeywords = ['AS'];
      }
    }
