@@ -27,6 +27,7 @@ import DataCatalogEntry, {
   SAMPLE_ON_REQUEST
 } from 'catalog/DataCatalogEntry';
 import { Compute, Connector, Namespace } from 'config/types';
+import * as FlinkSample from 'catalog/flinkSample';
 import * as CatalogApi from './api';
 import { hueWindow } from '../types/types';
 
@@ -393,7 +394,7 @@ describe('DataCatalogEntry.ts', () => {
       });
 
     beforeEach(async () => {
-      sampleSpy = jest.spyOn(CatalogApi, 'fetchSample').mockImplementation(() =>
+      sampleSpy = jest.spyOn(FlinkSample, 'fetchFlinkSample').mockImplementation(() =>
         CancellablePromise.resolve<Sample>({
           data: [[1]],
           meta: [{ name: 'col', type: 'INT', comment: '' }],
@@ -464,6 +465,64 @@ describe('DataCatalogEntry.ts', () => {
       await expect(entry.getSample({ refreshCache: true })).rejects.toEqual('failed!');
       await expect(entry.getSample()).rejects.toEqual(SAMPLE_ON_REQUEST);
       expect((await entry.getSample({ refreshCache: true })).data).toEqual([[1]]);
+    });
+
+    describe('cancelling', () => {
+      const cancelled = jest.fn();
+      const request = { refreshCache: true, cancellable: true };
+
+      beforeEach(() => {
+        cancelled.mockClear();
+        sampleSpy.mockImplementation(
+          () =>
+            new CancellablePromise<Sample>((resolve, reject, onCancel) => {
+              onCancel(() => {
+                cancelled();
+                reject(SAMPLE_ON_REQUEST);
+              });
+            })
+        );
+      });
+
+      it.each(entries)('should stop the sample of "%s"', async path => {
+        const entry = await getFlinkEntry(path);
+        const promise = entry.getSample(request);
+        promise.cancel();
+        await expect(promise).rejects.toEqual(SAMPLE_ON_REQUEST);
+        expect(cancelled).toHaveBeenCalledTimes(1);
+        await expect(entry.getSample()).rejects.toEqual(SAMPLE_ON_REQUEST);
+      });
+
+      it.each(entries)('should stop the automatic sample of "%s"', async path => {
+        flink.dialect_properties = both;
+        const promise = (await getFlinkEntry(path)).getSample({ cancellable: true });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(sampleSpy).toHaveBeenCalledTimes(1);
+        promise.cancel();
+        await expect(promise).rejects.toEqual(SAMPLE_ON_REQUEST);
+        expect(cancelled).toHaveBeenCalledTimes(1);
+      });
+
+      it('should not stop a sample that is still used', async () => {
+        const entry = await getFlinkEntry('t');
+        const tableBrowser = entry.getSample(request);
+        const popover = entry.getSample({ cancellable: true });
+        popover.cancel();
+        await expect(popover).rejects.toEqual(SAMPLE_ON_REQUEST);
+        expect(cancelled).not.toHaveBeenCalled();
+        tableBrowser.cancel();
+        await expect(tableBrowser).rejects.toEqual(SAMPLE_ON_REQUEST);
+        expect(cancelled).toHaveBeenCalledTimes(1);
+      });
+
+      it('should not start the sample of a column cancelled in the meantime', async () => {
+        flink.dialect_properties = both;
+        const promise = (await getFlinkEntry('t.col')).getSample({ cancellable: true });
+        promise.cancel();
+        await expect(promise).rejects.toEqual(SAMPLE_ON_REQUEST);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(sampleSpy).not.toHaveBeenCalled();
+      });
     });
   });
 

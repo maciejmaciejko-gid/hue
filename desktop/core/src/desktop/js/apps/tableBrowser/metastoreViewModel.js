@@ -98,6 +98,23 @@ class MetastoreViewModel {
 
     this.loading = ko.pureComputed(() => !this.source() || this.source().loading());
 
+    // The table can be left in many ways, e.g. by changing the database, catalog or app
+    let openTable = undefined;
+    const setOpenTable = table => {
+      if (openTable !== table) {
+        openTable?.samples.setOpen(false);
+        openTable = table;
+        openTable?.samples.setOpen(true);
+      }
+    };
+    const selectedTable = ko.pureComputed(() =>
+      this.source()?.namespace()?.database()?.table()
+    );
+    selectedTable.subscribe(setOpenTable);
+    huePubSub.subscribe('set.current.app.name', app => {
+      setOpenTable(app === 'metastore' ? selectedTable() : undefined);
+    });
+
     // TODO: Support dynamic config changes
     huePubSub.publish(GET_KNOWN_CONFIG_TOPIC, clusterConfig => {
       const initialSourceType = options.sourceType || 'hive';

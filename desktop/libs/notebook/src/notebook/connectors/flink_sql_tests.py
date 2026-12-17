@@ -481,6 +481,66 @@ class TestFlinkApi(TestCase):
       'The statement was not executed, could not use the selected database `a`.`x`: Caused by: No database x')
 
   @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_async_sample_data(self, client_mock):
+    columns = [{'name': 'c', 'logicalType': {'type': 'INT'}, 'comment': None}]
+    flink_api, client = self._api_with_results(client_mock, {})
+    flink_api.create_session()
+
+    def get_sample(token=None):
+      snippet = {'type': 'flink'}
+      if token is not None:
+        snippet['result'] = {'handle': {'guid': 'op1', 'token': token}}
+      return flink_api.get_sample_data(snippet, 'db', 't', is_async=True)
+
+    # Started without waiting for the rows
+    client.execute_statement.side_effect = None
+    client.execute_statement.return_value = {'operationHandle': 'op1'}
+    client.fetch_results.reset_mock()
+    sample = get_sample()
+    assert sample['result']['handle'] == {'guid': 'op1', 'token': 0, 'sample': True}
+    assert 'rows' not in sample
+    client.fetch_results.assert_not_called()
+    client.execute_statement.reset_mock()
+
+    client.fetch_results.side_effect = [
+      {'resultType': 'NOT_READY'},
+      {'resultType': 'PAYLOAD', 'results': {'columns': columns, 'data': []}},
+      {'resultType': 'PAYLOAD', 'results': {'columns': columns, 'data': [{'fields': [1]}]}},
+      {'resultType': 'EOS', 'results': {'columns': columns, 'data': []}},
+    ]
+    assert get_sample(0) == {'status': 0, 'result': {'handle': {'guid': 'op1', 'token': 0, 'sample': True}}}
+    assert get_sample(0) == {'status': 0, 'result': {'handle': {'guid': 'op1', 'token': 1, 'sample': True}}}
+    client.close_statement.assert_not_called()
+
+    sample = get_sample(1)
+    assert sample['rows'] == [[1]]
+    assert sample['full_headers'] == [{'name': 'c', 'type': 'INT', 'comment': None}]
+    client.close_statement.assert_called_once_with(self.TEST_SESSION_HANDLE, 'op1')
+
+    assert get_sample(1)['rows'] == []
+    client.execute_statement.assert_not_called()
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
+  def test_close_sample_waits_until_the_job_is_submitted(self, client_mock):
+    flink_api, client = self._api_with_results(client_mock, {})
+    flink_api.create_session()
+    client.fetch_status.side_effect = [{'status': 'PENDING'}, {'status': 'RUNNING'}, {'status': 'FINISHED'}]
+    client.close_statement.reset_mock()
+
+    def close(handle):
+      client.fetch_status.reset_mock()
+      assert flink_api.close_statement({}, {'result': {'handle': handle}}) == {'status': 0}
+      client.close_statement.assert_called_with(session_handle=self.TEST_SESSION_HANDLE, operation_handle='op1')
+      return client.fetch_status.call_count
+
+    assert close({'guid': 'op1', 'token': 0, 'sample': True}) == 3
+    assert close({'guid': 'op1'}) == 0
+
+    # Closed also when the status is not available
+    client.fetch_status.side_effect = Exception('timeout')
+    assert close({'guid': 'op1', 'token': 0, 'sample': True}) == 1
+
+  @patch('notebook.connectors.flink_sql.FlinkSqlClient')
   def test_execute_waits_until_the_statement_is_started(self, client_mock):
     flink_api, client = self._api_with_results(client_mock, {})
     client.fetch_status.side_effect = [{'status': 'PENDING'}, {'status': 'PENDING'}, {'status': 'RUNNING'}]

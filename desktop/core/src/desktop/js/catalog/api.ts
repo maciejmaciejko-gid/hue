@@ -66,18 +66,18 @@ const ADD_TAGS_URL = '/metadata/api/catalog/add_tags';
 const AUTOCOMPLETE_URL_PREFIX = '/api/v1/editor/autocomplete/';
 const CANCEL_STATEMENT_URL = '/api/v1/editor/cancel_statement';
 const CHECK_STATUS_URL = '/api/v1/editor/check_status';
-const CLOSE_STATEMENT_URL = '/api/v1/editor/close_statement';
+export const CLOSE_STATEMENT_URL = '/api/v1/editor/close_statement';
 const DELETE_TAGS_URL = '/metadata/api/catalog/delete_tags';
 const DESCRIBE_URL = '/api/v1/editor/describe/';
 const FETCH_RESULT_DATA_URL = '/api/v1/editor/fetch_result_data';
 const FIND_ENTITY_URL = '/metadata/api/catalog/find_entity';
 const LIST_TAGS_URL = '/metadata/api/catalog/list_tags';
 const METASTORE_TABLE_URL_PREFIX = '/metastore/table/';
-const SAMPLE_URL_PREFIX = '/api/v1/editor/sample/';
+export const SAMPLE_URL_PREFIX = '/api/v1/editor/sample/';
 const SEARCH_URL = '/desktop/api/search/entities';
 const UPDATE_PROPERTIES_URL = '/metadata/api/catalog/update_properties';
 
-const getEntryUrlPath = (entry: DataCatalogEntry) =>
+export const getEntryUrlPath = (entry: DataCatalogEntry): string =>
   entry.path.join('/') + (entry.path.length ? '/' : '');
 
 const performAnalyze = ({
@@ -319,7 +319,7 @@ interface SampleResult {
   meta?: SampleMeta[];
 }
 
-interface SampleResponse {
+export interface SampleResponse {
   status?: string;
   result?: SampleResult;
   rows?: FieldSample[][];
@@ -610,7 +610,7 @@ interface SearchOptions {
 type SearchResponse = { entities?: NavigatorMeta[] } | undefined;
 
 // this is a workaround for hplsql describe not working
-const getAssistConnectorId = (entry: DataCatalogEntry): string | number => {
+export const getAssistConnectorId = (entry: DataCatalogEntry): string | number => {
   const connector = entry.getConnector();
   if (connector.dialect === 'hplsql') {
     const hiveConnector = findEditorConnector(connector => connector.dialect === 'hive');

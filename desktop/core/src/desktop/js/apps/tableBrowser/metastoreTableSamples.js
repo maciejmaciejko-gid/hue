@@ -32,6 +32,9 @@ class MetastoreTableSamples {
     this.errorMessage = ko.observable();
     this.onRequest = ko.observable(false);
     this.refreshRequested = false;
+    this.isFlink = options.metastoreTable.catalogEntry.getDialect() === 'flink';
+    this.closed = false;
+    this.samplePromise = undefined;
     this.loaded = ko.observable(false);
     this.loading = ko.observable(false);
 
@@ -48,10 +51,21 @@ class MetastoreTableSamples {
     const refreshCache = this.refreshRequested;
     this.refreshRequested = false;
     this.hasErrors(false);
+    if (this.isFlink && this.closed) {
+      // The user has left the table before its details were loaded
+      this.onRequest(true);
+      this.loaded(true);
+      return;
+    }
     this.onRequest(false);
     this.loading(true);
-    this.metastoreTable.catalogEntry
-      .getSample({ refreshCache })
+    this.cancel();
+    const samplePromise = this.metastoreTable.catalogEntry.getSample({
+      refreshCache,
+      cancellable: this.isFlink
+    });
+    this.samplePromise = samplePromise;
+    samplePromise
       .then(sample => {
         this.rows(sample.data);
         this.headers(sample.meta.map(meta => meta.name));
@@ -67,9 +81,30 @@ class MetastoreTableSamples {
         }
       })
       .finally(() => {
-        this.loading(false);
-        this.loaded(true);
+        if (this.samplePromise === samplePromise) {
+          this.loading(false);
+          this.loaded(true);
+        }
       });
+  }
+
+  /**
+   * Stops fetching the sample. Only for Flink, where the job behind the sample might never end.
+   */
+  cancel() {
+    if (this.isFlink && this.samplePromise) {
+      this.samplePromise.cancel();
+    }
+  }
+
+  /**
+   * To be called when the table is opened, or closed by going to another table, database, app etc.
+   */
+  setOpen(open) {
+    this.closed = !open;
+    if (!open) {
+      this.cancel();
+    }
   }
 
   /**

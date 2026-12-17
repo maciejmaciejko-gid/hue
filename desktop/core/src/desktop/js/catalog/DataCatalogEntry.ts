@@ -34,6 +34,7 @@ import {
 import MultiTableEntry, { TopAggs, TopFilters, TopJoins } from 'catalog/MultiTableEntry';
 
 import { applyCancellable, forceSilencedErrors } from 'catalog/catalogUtils';
+import { fetchFlinkSample } from 'catalog/flinkSample';
 import { Compute, Connector, Namespace } from 'config/types';
 import { hueWindow } from 'types/types';
 import huePubSub from 'utils/huePubSub';
@@ -270,6 +271,22 @@ export interface SqlAnalyzerMeta extends TimestampedData {
  * The reason getSample() is rejected with when the sample is only fetched on request, i.e. with the refreshCache option
  */
 export const SAMPLE_ON_REQUEST = 'sample.on.request';
+
+const sampleUsers = new WeakMap<CancellablePromise<Sample>, number>();
+
+/**
+ * Adds a user of the sample promise. The returned function removes the user and cancels the promise after the last one.
+ */
+const shareSample = (samplePromise: CancellablePromise<Sample>): (() => void) => {
+  sampleUsers.set(samplePromise, (sampleUsers.get(samplePromise) || 0) + 1);
+  return () => {
+    const users = (sampleUsers.get(samplePromise) || 0) - 1;
+    sampleUsers.set(samplePromise, users);
+    if (users === 0) {
+      samplePromise.cancel();
+    }
+  };
+};
 
 const cachedOnly = (options?: CatalogGetOptions): boolean => !!(options && options.cachedOnly);
 
@@ -522,9 +539,15 @@ export default class DataCatalogEntry {
   private reloadSample(
     options?: ReloadOptions & { operation?: string }
   ): CancellablePromise<Sample> {
-    const samplePromise = new CancellablePromise<Sample>(async (resolve, reject) => {
+    const samplePromise = new CancellablePromise<Sample>(async (resolve, reject, onCancel) => {
       try {
-        this.sample = await fetchSample({ ...options, entry: this });
+        if (this.getDialect() === 'flink') {
+          const flinkPromise = fetchFlinkSample({ ...options, entry: this });
+          onCancel(() => flinkPromise.cancel());
+          this.sample = await flinkPromise;
+        } else {
+          this.sample = await fetchSample({ ...options, entry: this });
+        }
         resolve(this.sample);
       } catch (err) {
         if (this.getDialect() === 'flink' && this.samplePromise === samplePromise) {
@@ -549,9 +572,15 @@ export default class DataCatalogEntry {
   ): CancellablePromise<Sample> {
     this.samplePromise = new CancellablePromise<Sample>(async (resolve, reject, onCancel) => {
       const cancellablePromises: Cancellable[] = [];
+      const isFlink = this.getDialect() === 'flink';
+      let cancelled = false;
 
       onCancel(() => {
+        cancelled = true;
         cancellablePromises.forEach(promise => promise.cancel());
+        if (isFlink) {
+          reject(SAMPLE_ON_REQUEST);
+        }
       });
 
       try {
@@ -563,7 +592,9 @@ export default class DataCatalogEntry {
         });
 
         if (tableEntry && tableEntry.samplePromise) {
-          cancellablePromises.push(applyCancellable(tableEntry.samplePromise, options));
+          if (!isFlink) {
+            cancellablePromises.push(applyCancellable(tableEntry.samplePromise, options));
+          } // Otherwise it's up to those who requested the sample of the table
 
           const parentSample = await tableEntry.samplePromise;
 
@@ -593,10 +624,17 @@ export default class DataCatalogEntry {
         }
       } catch {}
 
+      if (isFlink && cancelled) {
+        return;
+      }
+
       if (cachedOnly(options) || parentOnly) {
         reject(parentOnly ? SAMPLE_ON_REQUEST : undefined);
       } else {
         const reloadPromise = this.reloadSample(options);
+        if (isFlink) {
+          cancellablePromises.push({ cancel: shareSample(reloadPromise) });
+        }
         try {
           resolve(await reloadPromise);
         } catch {
@@ -608,39 +646,47 @@ export default class DataCatalogEntry {
   }
 
   /**
-   * Gets the sample of a Flink table or view, or a field in it. Sampling starts a job, so unless it's automatic, only a
-   * sample that has been fetched already is returned.
+   * Gets the sample of a Flink table or view, or a field in it. Sampling starts a job, so unless it's automatic or
+   * requested, only a sample that has been fetched already is returned.
+   *
+   * Every caller gets its own promise, the job is only cancelled when all of them have cancelled it.
    */
-  private getFlinkSample(
-    autoSample: { tables: boolean; views: boolean },
-    options?: CatalogGetOptions
-  ): CancellablePromise<Sample> {
+  private getFlinkSample(options?: CatalogGetOptions): CancellablePromise<Sample> {
+    const properties = this.getConnector().dialect_properties;
+    const autoTables = !!properties?.auto_sample_tables;
+    const autoViews = !!properties?.auto_sample_views;
+    const requested = !!options?.refreshCache;
+
     const promise = new CancellablePromise<Sample>(async (resolve, reject, onCancel) => {
       let cancelled = false;
       let samplePromise: CancellablePromise<Sample> | undefined;
+      let release: (() => void) | undefined;
       onCancel(() => {
         cancelled = true;
-        samplePromise?.cancel();
+        release?.();
+        reject(SAMPLE_ON_REQUEST);
       });
       try {
-        let auto = autoSample.tables;
-        if (autoSample.tables !== autoSample.views) {
-          auto = (await this.findView()) ? autoSample.views : autoSample.tables;
+        let auto = autoTables;
+        if (!requested && autoTables !== autoViews) {
+          auto = (await this.findView()) ? autoViews : autoTables;
         }
         if (cancelled) {
-          reject();
           return;
         }
-        if (this.samplePromise) {
-          samplePromise = applyCancellable(this.samplePromise, options);
+        if (requested || (auto && !DataCatalog.cacheEnabled())) {
+          samplePromise = this.reloadSample({ ...options, cancellable: true });
+        } else if (this.samplePromise && !this.samplePromise.cancelled) {
+          samplePromise = this.samplePromise;
         } else if (this.isColumn()) {
-          samplePromise = this.getColumnSample(options, !auto);
+          samplePromise = this.getColumnSample({ ...options, cancellable: true }, !auto);
         } else if (auto) {
-          samplePromise = this.reloadSample(options);
+          samplePromise = this.reloadSample({ ...options, cancellable: true });
         } else {
           reject(SAMPLE_ON_REQUEST);
           return;
         }
+        release = shareSample(samplePromise);
         resolve(await samplePromise);
       } catch (err) {
         if (samplePromise && this.samplePromise === samplePromise) {
@@ -1883,20 +1929,10 @@ export default class DataCatalogEntry {
       isFlink &&
       !this.isTemporary &&
       this.path.length > 1 &&
-      !options?.refreshCache &&
       !cachedOnly(options) &&
       (options?.operation || 'default') === 'default'
     ) {
-      const properties = this.getConnector().dialect_properties;
-      const autoSample = {
-        tables: !!properties?.auto_sample_tables,
-        views: !!properties?.auto_sample_views
-      };
-      if (!autoSample.tables || !autoSample.views) {
-        return this.samplePromise
-          ? applyCancellable(this.samplePromise, options)
-          : this.getFlinkSample(autoSample, options);
-      }
+      return this.getFlinkSample(options);
     }
     // This prevents caching of any non-standard sample queries, i.e. DISTINCT etc.
     if (options && options.operation && options.operation !== 'default') {

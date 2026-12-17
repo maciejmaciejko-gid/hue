@@ -62,7 +62,10 @@ class DataCatalogContext {
       return self.catalogEntry() && self.catalogEntry().path.length <= 2;
     });
 
-    self.catalogEntry.subscribe(self.load.bind(self));
+    self.catalogEntry.subscribe(() => {
+      self.cancelRequestedSample();
+      self.load();
+    });
 
     self.breadCrumbs = ko.pureComputed(() => {
       const result = [];
@@ -107,9 +110,18 @@ class DataCatalogContext {
     const self = this;
     const catalogEntry = self.catalogEntry();
     catalogEntry.clearCache({ cascade: true }).finally(() => {
+      if (self.disposed || self.catalogEntry() !== catalogEntry) {
+        return;
+      }
       if (catalogEntry.getDialect() === 'flink' && catalogEntry.path.length > 1) {
         // An explicit refresh also loads the sample, see DataCatalogEntry.getSample()
-        catalogEntry.getSample({ refreshCache: true, silenceErrors: true }).catch(() => {});
+        self.cancelRequestedSample();
+        self.requestedSample = catalogEntry.getSample({
+          refreshCache: true,
+          silenceErrors: true,
+          cancellable: true
+        });
+        self.requestedSample.catch(() => {});
       }
       self.load();
     });
@@ -196,8 +208,17 @@ class DataCatalogContext {
     }
   }
 
+  cancelRequestedSample() {
+    if (this.requestedSample) {
+      this.requestedSample.cancel();
+      this.requestedSample = undefined;
+    }
+  }
+
   dispose() {
     const self = this;
+    self.disposed = true;
+    self.cancelRequestedSample();
     self.cancelActivePromises();
   }
 

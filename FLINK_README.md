@@ -164,6 +164,8 @@ suggestions for that table disappeared.
 
 - The sample data of tables and views is only fetched after clicking refresh, in the preview or in the Table Browser. It's
   cached afterwards. Each sample starts a Flink job, which might never end if there is no new data in the source.
+- A running sample is stopped when the preview is closed, when another level of the structure or another table is opened and
+  when the user leaves the Table Browser or closes the browser tab.
 - Automatic samples can be enabled separately for tables and for views with `auto_sample_tables` and `auto_sample_views`.
 
 **Use case:** check the structure of an expensive view without running the query behind it.

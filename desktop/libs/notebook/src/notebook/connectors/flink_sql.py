@@ -291,11 +291,11 @@ class FlinkSqlApi(Api):
     except (ValueError, LookupError):
       return message
 
-  def _wait_for_start(self, session_handle, operation_handle):
+  def _wait_for_start(self, session_handle, operation_handle, pending=('INITIALIZED', 'PENDING')):
     # The Gateway queues the submitted statements. Once started, a statement isn't affected by the next USE.
     deadline = time.time() + STATEMENT_START_TIMEOUT_SEC
     try:
-      while self.db.fetch_status(session_handle, operation_handle).get('status') in ('INITIALIZED', 'PENDING'):
+      while self.db.fetch_status(session_handle, operation_handle).get('status') in pending:
         if time.time() > deadline:
           LOG.warning('Operation %s has not been started in %s s' % (operation_handle, STATEMENT_START_TIMEOUT_SEC))
           return
@@ -440,6 +440,10 @@ class FlinkSqlApi(Api):
   @query_error_handler
   def get_sample_data(self, snippet, database=None, table=None, column=None, nested=None, is_async=False,
                       operation=None):
+    handle = (snippet.get('result') or {}).get('handle') or {}
+    if is_async and handle.get('guid'):
+      return self._fetch_sample_data(handle['guid'], handle.get('token') or 0)
+
     if operation == 'hello':
       snippet['statement'] = "SELECT 'Hello World!'"
     else:
@@ -459,6 +463,11 @@ class FlinkSqlApi(Api):
     session_id = session['id']
     operation_handle = self.db.execute_statement(session_handle=session_id, statement=snippet['statement'])
     statement_id = operation_handle['operationHandle']
+
+    if is_async:
+      # A streaming source might never return a row. With the handle the browser can poll for the rows and close the
+      # statement when they aren't needed anymore.
+      return {'status': 0, 'result': {'handle': {'guid': statement_id, 'token': 0, 'sample': True}}}
 
     resp = self.db.fetch_results(session_id, statement_id, 0)
     while resp['resultType'] == 'NOT_READY':
@@ -492,6 +501,35 @@ class FlinkSqlApi(Api):
           'comment': column['comment']
         }
         for column in resp['results']['columns'] if resp
+      ]
+    }
+
+  def _fetch_sample_data(self, statement_id, token):
+    """
+    Returns the rows of a sample started earlier, or just its handle when there are none yet.
+    """
+    session_id = self._get_session()['id']
+    resp = self.db.fetch_results(session_id, statement_id, token)
+    result_type = resp['resultType']
+    results = resp.get('results') or {}
+    rows = [row['fields'] for row in results.get('data') or []]
+
+    if not rows and result_type != 'EOS':
+      next_token = token + 1 if result_type == 'PAYLOAD' else token
+      return {'status': 0, 'result': {'handle': {'guid': statement_id, 'token': next_token, 'sample': True}}}
+
+    try:
+      self.db.close_statement(session_id, statement_id)  # Otherwise the job would keep running
+    except Exception as e:
+      LOG.warning('Could not close the sample %s: %s' % (statement_id, e))
+
+    return {
+      'status': 0,
+      'result': {},
+      'rows': rows,
+      'full_headers': [
+        {'name': column['name'], 'type': column['logicalType']['type'], 'comment': column['comment']}
+        for column in results.get('columns') or []
       ]
     }
 
@@ -570,6 +608,9 @@ class FlinkSqlApi(Api):
 
     try:
       if session and statement_id:
+        if snippet['result']['handle'].get('sample'):
+          # The job would be left running if the statement was closed while the Gateway is still submitting it
+          self._wait_for_start(session['id'], statement_id, pending=('INITIALIZED', 'PENDING', 'RUNNING'))
         self.db.close_statement(session_handle=session['id'], operation_handle=statement_id)
         self._remove_operation_info_from_user(statement_id)
       else:

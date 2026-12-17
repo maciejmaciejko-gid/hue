@@ -696,12 +696,24 @@ class CatalogEntriesList {
       }
     };
 
-    window.setTimeout(loadEntries, 100);
+    self.loadEntriesTimeout = window.setTimeout(loadEntries, 100);
+
+    if (self.catalogEntry().getDialect() === 'flink') {
+      // The list is only hidden in another app, the job behind the sample would keep running
+      self.appSubscription = huePubSub.subscribe('set.current.app.name', () => {
+        self.lastSamplePromise?.cancel();
+      });
+    }
   }
 
   dispose() {
     const self = this;
     window.clearTimeout(self.fetchSampleTimeout);
+    if (self.catalogEntry().getDialect() === 'flink') {
+      // Otherwise the sample would be started after the list is closed
+      window.clearTimeout(self.loadEntriesTimeout);
+      self.appSubscription?.remove();
+    }
     if (self.lastSamplePromise && self.lastSamplePromise.cancel) {
       self.lastSamplePromise.cancel();
     }
